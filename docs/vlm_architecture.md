@@ -1,252 +1,241 @@
-# 이 연구가 쓰는 시각-언어 모델의 구조와 표현 추출 방식
+# The vision-language model this research uses, and how representations are read out of it
 
-이 문서는 실험에서 쓰는 시각-언어 모델(vision-language model, 이하 VLM)이 어떻게 생겼는지,
-그 안의 어느 위치에서 숫자를 꺼내 정책에 넘기는지, 그리고 왜 하필 그 위치인지를 정리한다.
-실험 설계와 결과는 [phase3_fixed_route/experiment_results_fixed_route.md](phase3_fixed_route/experiment_results_fixed_route.md)에,
-선행 연구와의 대조는 [pr2l_paper_reference.md](pr2l_paper_reference.md)에 있다.
+This document describes three things about the vision-language model (VLM) used in our experiments: how it is built, where in it the numbers passed to the policy are taken from, and why those positions were chosen. The comparison with the original paper is in [pr2l_paper_reference.md](pr2l_paper_reference.md).
 
-여기 적힌 수치는 모두 설치된 모델과 코드에서 직접 확인한 것이며, 확인 방법은 6절에 적었다.
+> **Note (2026-12).** This document was written for the "phase 3" experiment of August 2026, which used the **384 px** checkpoint `prism-dinosiglip+7b`, pooled the text to 4 tokens and had its own `encode.py`. That code is no longer in the repository; it is kept in the tag `archive/pre-cleanup-2026-12`.
+>
+> The current reproduction in `pr2l/` follows the paper instead:
+>
+> - the **224 px** checkpoint `prism-dinosiglip-224px+7b` (256 visual tokens, pooled 4×4 to 16);
+> - every question and answer position kept;
+> - see `IMPLEMENTATION.md` for the current specification.
+>
+> Sections 1–3 (model structure, causal masking, which layers) still hold for the current model apart from the patch counts.
+
+Every number here was checked directly against the installed model and code. Section 6 says how.
 
 ---
 
-## 1. 모델의 구성
+## 1. How the model is built
 
-쓰는 모델은 Prismatic의 `prism-dinosiglip+7b` 체크포인트다. 세 부분으로 이루어진다.
+The model is Prismatic's `prism-dinosiglip+7b` checkpoint. It has three parts.
 
 ```
-                     사진 384 × 384
+                     image 384 × 384
                            │
         ┌──────────────────┴──────────────────┐
         ▼                                     ▼
   DINOv2 ViT-L/14                    SigLIP SO400M/14
-  729 토큰 × 1024차원                729 토큰 × 1152차원
+  729 tokens × 1024 dims             729 tokens × 1152 dims
         └──────────────────┬──────────────────┘
-                           ▼  채널 방향으로 이어 붙임
-                   729 토큰 × 2176차원
-                           ▼  투영기 (fused-GELU MLP)
-                   729 토큰 × 4096차원
+                           ▼  concatenated along channels
+                   729 tokens × 2176 dims
+                           ▼  projector (fused-GELU MLP)
+                   729 tokens × 4096 dims
                            ▼
-   [BOS] [이미지 729] [질문] [생성된 답변]  →  Llama-2-7B (32층, 은닉 4096)
+   [BOS] [image 729] [question] [generated answer]  →  Llama-2-7B (32 layers, hidden 4096)
 ```
 
-**시각 백본이 둘인 것이 이 모델의 특징이다.** DINOv2는 이미지만으로 자기지도 학습한 모델이라
-공간 배치와 기하 구조에 강하고, SigLIP은 이미지와 문장을 짝지어 학습한 모델이라 의미 파악에
-강하다. 두 모델을 같은 패치 격자로 돌린 뒤 특징을 채널 방향으로 이어 붙여 양쪽 성질을 함께
-가져간다. 두 백본의 패치 격자가 27×27로 같기 때문에 이 결합이 가능하다.
+**The model's distinguishing feature is its two vision backbones.**
 
-**투영기(projector)**는 시각 특징 2176차원을 언어 모델의 입력 차원 4096으로 옮기는 작은
-다층 신경망이다. 이 단계를 거치면 이미지 패치가 **언어 토큰과 완전히 같은 형식**이 되므로,
-문장 앞에 그냥 끼워 넣을 수 있다.
+- DINOv2 is trained self-supervised on images alone, so it is strong on spatial layout and geometry.
+- SigLIP is trained on paired images and sentences, so it is strong on meaning.
+- Both run on the same patch grid, and their features are concatenated along the channel axis to keep both strengths. This works because the two backbones share the same 27×27 patch grid.
 
-**언어 백본**은 Llama-2-7B이며 디코더 전용 구조다. 여기서 중요한 성질이 하나 나온다.
+The **projector** is a small multilayer network. It maps the 2176-dimensional visual features to the language model's 4096-dimensional input. After it, image patches have **exactly the same form as language tokens**, so they can simply be placed in front of the sentence.
+
+The **language backbone** is Llama-2-7B, a decoder-only model. One important property follows from that.
 
 ---
 
-## 2. 인과 마스킹 — 정보가 한 방향으로만 섞인다
+## 2. Causal masking — information mixes in one direction only
 
-디코더 전용 언어 모델은 **인과 마스킹(causal masking)**을 쓴다. 각 위치는 자기 자신과 그
-이전 위치만 참조할 수 있고 이후 위치는 볼 수 없다. 입력이 아래 순서로 놓이므로,
+A decoder-only language model uses **causal masking**: each position can attend only to itself and earlier positions, never to later ones. The input is laid out in this order:
 
 ```
-위치   0        1 ─────────── 729      730 ──── 743     744 ────────
-      [BOS]  [이미지 패치 729개]      [질문 토큰]      [생성된 답변]
-             └── 뒤를 볼 수 없음 ──┘
-                                  └─ 앞의 이미지 전체를 봄 ─┘
+position  0        1 ─────────── 729      730 ──── 743     744 ────────
+         [BOS]  [729 image patches]      [question]       [generated answer]
+                └── cannot see ahead ──┘
+                                     └─ sees the whole image before it ─┘
 ```
 
-**이미지 위치는 질문보다 앞에 있어서 질문을 참조할 수 없다.** 이는 경향이 아니라 구조적
-제약이다.
+**The image positions come before the question, so they cannot attend to it.** This is a structural constraint, not a tendency.
 
-이 사실은 측정으로 확인했다. 같은 사진을 목표 물체만 바꿔가며(의자·변기·침대·화분) 인코딩해
-표현을 비교한 결과는 다음과 같다.
+We confirmed this by measurement. We encoded the same image while changing only the goal object (chair, toilet, bed, plant) and compared the representations:
 
-| 추출 위치 | 최대 절대차 | 코사인 유사도 | 판정 |
+| Read-out position | Max absolute difference | Cosine similarity | Verdict |
 |---|---|---|---|
-| 이미지 토큰 | **0.0** | **1.0** | 목표와 무관하게 완전히 동일 |
-| 마지막 토큰 | 9.7 ~ 14.8 | 0.39 ~ 0.51 | 목표에 따라 크게 다름 |
+| image tokens | **0.0** | **1.0** | identical regardless of goal |
+| last token | 9.7 – 14.8 | 0.39 – 0.51 | differs strongly with goal |
 
-이미지 토큰은 비슷한 정도가 아니라 **비트 단위로 같다.** 같은 프레임에서 모델이 낸 답변을
-보면 왜 마지막 토큰이 달라지는지 알 수 있다.
+The image tokens are not merely similar; they are **bit-for-bit identical**. The model's answers for the same frame show why the last token changes:
 
 ```
-의자 → "No, because it is a kitchen."
-변기 → "No, a toilet is not found in the kitchen."
-화분 → "Yes, a plant could be found in the corner of the room for decoration."
+chair  → "No, because it is a kitchen."
+toilet → "No, a toilet is not found in the kitchen."
+plant  → "Yes, a plant could be found in the corner of the room for decoration."
 ```
 
-같은 부엌 사진인데 목표에 따라 판단이 뒤집힌다. 이 판단은 질문 이후 위치에만 존재한다.
+The image is the same kitchen, yet the judgement flips with the goal. That judgement exists only at positions after the question.
 
-원자료는 `phase2_representation_redesign/results/goal_conditioning_check.json`에 있다.
+The raw data were in `phase2_representation_redesign/results/goal_conditioning_check.json` (now in the archive tag).
 
-### 위치마다 담긴 정보가 다른 이유
+### Why different positions hold different information
 
-| 추출 위치 | 담고 있는 것 | 담고 있지 않은 것 |
+| Read-out position | Holds | Does not hold |
 |---|---|---|
-| 이미지 토큰 | 화면의 공간 배치 (좌·우, 원·근) | 목표가 무엇인지 |
-| 텍스트 토큰 | 목표 조건부 판단 (여기 있을 만한가, 왜) | 공간 배치의 세부 |
+| image tokens | spatial layout of the view (left/right, near/far) | what the goal is |
+| text tokens | goal-conditioned judgement (would it be here, and why) | fine spatial layout |
 
-이미지 토큰끼리도 서로 다른데, 두 가지가 작동한다. 첫째는 **위치 고정**이다. 각 이미지 위치는
-패치 격자의 특정 칸이 투영되어 들어간 자리이고, 트랜스포머는 잔차 연결을 쓰기 때문에 주목
-결과가 기존 벡터를 대체하지 않고 더해진다. 그래서 다른 위치의 정보가 섞인 뒤에도 자기 패치의
-기여가 남는다. 둘째는 이미지 위치끼리도 인과 마스킹이 적용된다는 점으로, 래스터 순서상 뒤쪽
-패치는 앞쪽을 보지만 그 반대는 아니다.
+Image tokens also differ from each other, for two reasons.
 
-다만 정확히 하면, 시각 백본 자체는 양방향이므로 언어 모델에 들어오기 **전에** 이미 각 패치
-임베딩이 이미지 전역 맥락을 담고 있다. 따라서 "위치 *i* 는 영역 *i* 만 담는다"는 근사이고,
-"영역 *i* 에 고정되어 있되 전역 맥락도 함께 가진다"가 정확한 표현이다.
+- **Each position is anchored to its patch.** Each image position is where one cell of the patch grid was projected in. A transformer uses residual connections, so attention adds to the existing vector instead of replacing it. The patch's own contribution therefore survives after information from other positions mixes in.
+- **Causal masking also applies among image positions.** In raster order, later patches see earlier ones but not the reverse.
+
+To be precise, the vision backbones themselves are bidirectional. Each patch embedding already carries global image context **before** it enters the language model. "Position *i* holds only region *i*" is therefore an approximation. The accurate statement is "anchored to region *i*, but also carrying global context".
 
 ---
 
-## 3. 어느 토큰을 꺼내는가
+## 3. Which tokens are read out
 
-언어 모델을 통과시킬 때 모든 층의 은닉 상태를 받아(입력 임베딩 + 32층 = 33개) 그중 **마지막
-두 층**만 쓴다. 한 층의 출력은 `[전체 위치 수, 4096]` 형태이며, 위치를 셋으로 나눈다.
+The language model's hidden states are taken from every layer (input embedding + 32 layers = 33), and only the **last two layers** are used. One layer's output has shape `[number of positions, 4096]`, split into three spans:
 
-| 구간 | 위치 | 처리 |
+| Span | Positions | Treatment |
 |---|---|---|
-| `[BOS]` | 0 | 버린다 |
-| 이미지 | 1 ~ 729 | 16개로 압축 |
-| 질문 + 생성된 답변 | 730 ~ 끝 | 4개로 압축 |
+| `[BOS]` | 0 | dropped |
+| image | 1 – 729 | compressed to 16 |
+| question + generated answer | 730 – end | compressed to 4 |
 
-마지막 두 층을 쓰는 것은 선행 연구를 따른 것이다. 층이 깊어질수록 시각 토큰의 표현이 어휘
-공간에서 해석 가능해진다는 보고가 있으며(6절 참고 문헌), 그 관점에서도 마지막 층 쪽이
-과제와 관련된 판단을 담고 있다.
+Using the last two layers follows the original paper. There are reports that visual-token representations become more interpretable in vocabulary space as layers deepen (see Section 6). From that angle too, the last layers are the ones that carry the task-relevant judgement.
 
 ---
 
-## 4. 어떻게 압축하는가
+## 4. How the tokens are compressed
 
-### 4.1 이미지: 27×27 격자를 4×4로
+### 4.1 Image: the 27×27 grid down to 4×4
 
-이미지 위치 729개는 원본 사진의 패치 격자를 래스터 순서로 편 것이므로 정사각 격자로 되돌릴
-수 있다.
-
-```
-[729, 4096] → [27, 27, 4096] → 적응형 평균 풀링 → [4, 4, 4096] → [16, 4096]
-```
-
-각 토큰이 사진의 한 구역을 담당하므로 **좌·우와 원·근 구조가 살아남는다.** 어느 통로로
-들어갈지를 정하려면 이 정보가 필요하다.
-
-27을 4로 나누면 떨어지지 않으므로 구역 크기가 6에서 7 사이로 들쭉날쭉하다. 이는 선행 연구와
-다른 점이며 5절에서 다룬다.
-
-### 4.2 텍스트: 가변 길이를 4개로
-
-질문과 답변의 길이는 매번 다르다(답변은 32~48 토큰). 정책은 고정 크기 입력을 받아야 하므로
-길이 방향으로 균등하게 넷으로 나누어 평균한다.
+The 729 image positions are the image's patch grid flattened in raster order, so they can be folded back into a square grid.
 
 ```
-[가변, 4096] → 적응형 평균 풀링 → [4, 4096]
+[729, 4096] → [27, 27, 4096] → adaptive average pooling → [4, 4, 4096] → [16, 4096]
 ```
 
-### 4.3 두 층 결합과 주성분분석
+Each token covers one region of the image, so **the left/right and near/far structure survives**. The policy needs that to decide which opening to go through.
 
-여기까지가 한 층에 대한 처리다. 마지막 두 층에 각각 적용하면 토큰마다 벡터가 둘 생긴다.
+27 does not divide by 4, so the region sizes vary between 6 and 7 patches. This differs from the paper and is discussed in Section 5.
+
+### 4.2 Text: variable length down to 4
+
+The question and answer change length every time (answers are 32 to 48 tokens). The policy needs a fixed-size input, so the sequence is split evenly into four parts along its length and each part is averaged.
 
 ```
-[20, 2, 4096] → 주성분분석 → [20, 2, 1024] → 층 결합 → [20, 2048]
+[variable, 4096] → adaptive average pooling → [4, 4096]
 ```
 
-**주성분분석(principal component analysis)**은 데이터가 실제로 퍼져 있는 방향만 남기고
-나머지를 버려 벡터를 줄이는 방법이다. 이것이 필요한 이유는 시연 수와 입력 폭의 불균형이다.
-시연이 규칙당 160개뿐인데 폭 8192짜리 입력을 그대로 주면 정책이 시연을 외우고도 남는다.
+### 4.3 Combining two layers, and PCA
 
-방향은 전체 시연에서 고르게 뽑은 프레임 640장(토큰 표본 25,600개)으로 미리 구해 모든
-프레임에 똑같이 적용하고, `pca.npz`로 저장한다. 평가할 때는 화면을 그 자리에서 인코딩하므로
-**반드시 같은 방향을 불러 써야 한다.** 그러지 않으면 정책이 학습할 때와 다른 좌표계를 보게
-되고, 이는 조용히 성능만 떨어뜨려 원인을 찾기 어렵다.
+So far this is the treatment of one layer. Applied to each of the last two layers, it gives two vectors per token.
 
-| 규칙 | 유지된 변동 비율 |
+```
+[20, 2, 4096] → PCA → [20, 2, 1024] → concatenate layers → [20, 2048]
+```
+
+**Principal component analysis (PCA)** keeps only the directions along which the data actually spread and drops the rest, which shortens the vectors. It is needed here because the number of demonstrations and the input width are badly mismatched. With only 160 demonstrations per rule, a policy given an 8192-wide input can memorise every demonstration with room to spare.
+
+The directions are fitted once and applied the same way to every frame.
+
+- They are fitted from 640 frames (25,600 token samples) drawn evenly from all demonstrations, and stored in `pca.npz`.
+- Evaluation encodes the view on the spot, so it **must load the same directions**.
+- Otherwise the policy sees a different coordinate system from the one it was trained on. That quietly lowers performance and is hard to trace.
+
+| Rule | Fraction of variance kept |
 |---|---|
 | random | 0.978 |
 | matched | 0.980 |
 | junction | 0.979 |
 
-차원을 4분의 1로 줄이고도 원래 변동의 98%가 남는다.
+Cutting the dimension to a quarter still keeps 98 % of the original variance.
 
-### 4.4 전체 흐름
+### 4.4 The whole flow
 
 ```
-사진 384²
-  → 729 × 2176   두 시각 백본 결합
-  → 729 × 4096   투영기
-  → 언어 모델 통과, 마지막 두 층 추출
-  → 이미지 729 → 16   (27×27 격자를 4×4로 평균)
-     텍스트 가변 → 4   (길이를 넷으로 나누어 평균)
+image 384²
+  → 729 × 2176   two vision backbones combined
+  → 729 × 4096   projector
+  → through the language model, last two layers read out
+  → image 729 → 16   (27×27 grid averaged to 4×4)
+     text variable → 4   (length split in four and averaged)
   → 20 × 2 × 4096
-  → 20 × 2 × 1024      주성분분석
-  → 20 × 2048          정책 입력
+  → 20 × 2 × 1024      PCA
+  → 20 × 2048          policy input
 ```
 
 ---
 
-## 5. 선행 연구와 다른 점
+## 5. Differences from the original paper
 
-선행 연구(PR2L)도 같은 계열의 Prismatic 모델을 쓰지만 해상도가 다르다.
+The paper (PR2L) uses a Prismatic model of the same family, but at a different resolution.
 
-| 항목 | 선행 연구 | 본 연구 |
+| Item | Paper | Phase 3 |
 |---|---|---|
-| 시각 백본 해상도 | 224 px | **384 px** |
-| 시각 토큰 수 | 256 (16×16) | **729 (27×27)** |
-| 풀링 방식 | 4×4 커널, 스트라이드 4 → 정확히 4×4 | 적응형 풀링 27 → 4 |
-| 결과 토큰 수 | 16 | 16 (같음) |
-| 토큰 하나가 덮는 패치 | 16개 (균일) | 46~49개 (불균일) |
+| Vision backbone resolution | 224 px | **384 px** |
+| Visual tokens | 256 (16×16) | **729 (27×27)** |
+| Pooling | 4×4 kernel, stride 4 → exactly 4×4 | adaptive pooling 27 → 4 |
+| Resulting tokens | 16 | 16 (same) |
+| Patches covered per token | 16 (uniform) | 46–49 (uneven) |
 
-결과 토큰 수는 16으로 같지만 입력 해상도와 각 토큰이 덮는 영역이 다르다. 384 px 쪽이 시각
-정보를 더 많이 담으므로 불리하다고 볼 이유는 없으나, 체크포인트 이름이 같아도 설정이 다르다는
-점은 명시해 두어야 한다.
+The number of resulting tokens is the same, 16, but the input resolution and the area each token covers differ.
 
-**목표 정보가 텍스트 토큰 4개에만 실린다는 점도 기록해 둔다.** 2절에서 보였듯 이미지 토큰은
-목표와 완전히 무관하므로, 목표 조건화는 오직 텍스트 토큰을 통해서만 정책에 전달된다. 20개
-중 4개가 그 역할 전부를 맡는 셈이다. 선행 연구는 질문과 생성 답변의 **모든 위치**를 정책에
-넘기며, 그 논문의 수치는 이 부분의 비중이 크다는 것을 시사한다.
+- There is no reason to think 384 px is a handicap, since it carries more visual information.
+- Still, it should be stated that the setting differs even though the checkpoint name is the same.
 
-| 선행 연구의 조건 | 성공률 |
+**The goal information rides on only 4 text tokens.**
+
+- As Section 2 showed, the image tokens are entirely independent of the goal. Goal conditioning therefore reaches the policy only through the text tokens: 4 of the 20 carry all of it.
+- The paper passes **every position** of the question and generated answer to the policy.
+- The paper's numbers suggest that this part carries a large share of the effect:
+
+| Paper condition | Success |
 |---|---|
-| 시각 특징만 사용 (목표 정보 없음) | 11.6 % |
-| 질문과 생성 답변의 표현까지 사용 | 41.9 % |
+| visual features only (no goal information) | 11.6 % |
+| question and generated-answer representations too | 41.9 % |
 
-따라서 **텍스트 토큰 수를 4에서 8, 16으로 늘려 보는 것**이 다음 회차에서 우선순위가 높은
-변경이다. 시각 토큰은 그대로 두고 `encode.py`의 `TEXT_TOKENS` 상수만 바꾸면 되며, 인코딩만
-다시 하면 된다.
+So **raising the text tokens from 4 to 8 or 16** was the high-priority change for the next round. It needed only a change to the `TEXT_TOKENS` constant in `encode.py` and a fresh encoding, with the visual tokens left as they were.
 
 ---
 
-## 6. 확인 방법과 참고 문헌
+## 6. How the numbers were checked, and references
 
-### 이 문서의 수치를 확인한 방법
+### How the numbers in this document were checked
 
-| 사실 | 확인처 |
+| Fact | Where it was checked |
 |---|---|
-| 백본이 384 px 판 | `/data/topovlm/vlm_weights/prismatic/prism-dinosiglip+7b/config.json`의 `vision_backbone_id = dinosiglip-vit-so-384px` |
-| 패치 729개와 격자 27×27, 차원 1024·1152 | `timm.create_model(..., img_size=384)`의 `patch_embed.num_patches`와 `embed_dim` |
-| 두 백본 결합과 패치 수 일치 | `prismatic/models/backbones/vision/dinosiglip_vit.py`의 `embed_dim`, `num_patches` |
-| 언어 모델 은닉 4096 | `vlm.llm_backbone.llm.config.hidden_size` |
-| 이미지 토큰의 목표 무관성 | `phase2_representation_redesign/results/goal_conditioning_check.json` |
-| 유지된 변동 비율 | `/data/topovlm/phase3_fixed_route/encoded_*/manifest.json`의 `pca.explained_variance_ratio` |
+| the backbone is the 384 px version | `vision_backbone_id = dinosiglip-vit-so-384px` in `/data/topovlm/vlm_weights/prismatic/prism-dinosiglip+7b/config.json` |
+| 729 patches on a 27×27 grid, 1024 and 1152 dims | `patch_embed.num_patches` and `embed_dim` of `timm.create_model(..., img_size=384)` |
+| the two backbones combined, patch counts equal | `embed_dim`, `num_patches` in `prismatic/models/backbones/vision/dinosiglip_vit.py` |
+| language model hidden size 4096 | `vlm.llm_backbone.llm.config.hidden_size` |
+| image tokens independent of the goal | `phase2_representation_redesign/results/goal_conditioning_check.json` |
+| fraction of variance kept | `pca.explained_variance_ratio` in `/data/topovlm/phase3_fixed_route/encoded_*/manifest.json` |
 
-### 참고 문헌
+### References
 
-- **Prismatic VLMs: Investigating the Design Space of Visually-Conditioned Language Models**
-  — Karamcheti 외, ICML 2024, [arXiv:2402.07865](https://arxiv.org/abs/2402.07865).
-  우리가 쓰는 모델을 만든 논문. 저장소 사본 `docs/papers/Prismatic_VLM_arxiv_2402.07865.pdf`
-- **Towards Interpreting Visual Information Processing in Vision-Language Models**
-  — [arXiv:2410.07149](https://arxiv.org/abs/2410.07149), ICLR 2025. 시각 토큰의 정보가
-  원본 이미지에서 그 물체가 있던 위치에 국소화되어 있음을 보이고, 층이 깊어질수록 어휘
-  공간에서 해석 가능해진다는 것과 마지막 토큰 위치에서 정보를 끌어 쓴다는 것을 함께 보고한다.
-  2절과 3절의 근거. 저장소 사본 `docs/papers/VLM_visual_token_interpretability_arxiv_2410.07149.pdf`
-- **Vision-Language Models Provide Promptable Representations for Reinforcement Learning**
-  — Chen 외, [arXiv:2402.02651](https://arxiv.org/abs/2402.02651). 본 연구가 따르는 방법.
-  저장소 사본 `docs/papers/PR2L_arxiv_2402.02651.pdf`
-- **Visual Instruction Tuning (LLaVA)** — [arXiv:2304.08485](https://arxiv.org/abs/2304.08485).
-  이미지 패치를 언어 시퀀스에 그대로 끼워 넣는 설계의 원형
-- **A Mathematical Framework for Transformer Circuits** — Elhage 외, Anthropic 2021,
-  [transformer-circuits.pub](https://transformer-circuits.pub/2021/framework/index.html).
-  잔차 흐름 개념. 2절의 위치 고정에 대한 이론적 근거
+- **Prismatic VLMs: Investigating the Design Space of Visually-Conditioned Language Models** — Karamcheti et al., ICML 2024, [arXiv:2402.07865](https://arxiv.org/abs/2402.07865). The paper that built the model we use. Copy at `docs/papers/Prismatic_VLM_arxiv_2402.07865.pdf`.
+- **Towards Interpreting Visual Information Processing in Vision-Language Models** — [arXiv:2410.07149](https://arxiv.org/abs/2410.07149), ICLR 2025. Basis for Sections 2 and 3. It reports three things:
+  - information in visual tokens is localised to where the object sat in the original image;
+  - visual tokens become interpretable in vocabulary space as layers deepen;
+  - the model draws information out at the last token position.
 
-### 구현 위치
+  Copy at `docs/papers/VLM_visual_token_interpretability_arxiv_2410.07149.pdf`.
+- **Vision-Language Models Provide Promptable Representations for Reinforcement Learning** — Chen et al., [arXiv:2402.02651](https://arxiv.org/abs/2402.02651). The method this research follows. Copy at `docs/papers/PR2L_arxiv_2402.02651.pdf`.
+- **Visual Instruction Tuning (LLaVA)** — [arXiv:2304.08485](https://arxiv.org/abs/2304.08485). The prototype of the design that inserts image patches directly into the language sequence.
+- **A Mathematical Framework for Transformer Circuits** — Elhage et al., Anthropic 2021, [transformer-circuits.pub](https://transformer-circuits.pub/2021/framework/index.html). The residual-stream concept; the theoretical basis for position anchoring in Section 2.
 
-표현 추출은 [phase3_fixed_route/encode.py](phase3_fixed_route/encode.py)에 있다.
-`MultiTokenEncoder.encode_layers`가 3절을, `_pool_image`와 `_pool_text`가 4.1·4.2절을,
-`Projection`이 4.3절을 담당한다.
+### Where it was implemented
+
+The phase 3 read-out lived in `phase3_fixed_route/encode.py` (archive tag):
+
+- `MultiTokenEncoder.encode_layers` implemented Section 3;
+- `_pool_image` and `_pool_text` implemented Sections 4.1 and 4.2;
+- `Projection` implemented Section 4.3.
+
+The current read-out is in `pr2l/vlm_features.py`.

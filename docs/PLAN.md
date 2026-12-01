@@ -1,413 +1,403 @@
-# PR2L Habitat ObjectNav 재현 계획
+# Plan for reproducing PR2L on Habitat ObjectNav
 
-> 이 파일이 계획의 정본이다. `~/.claude/plans/recursive-greeting-finch.md`에 같은 내용의
-> 사본이 있으나 그쪽은 작업 도구가 만든 것이므로, 변경은 이 파일에 한다.
+> This file is the authoritative plan. A copy with the same content exists at `~/.claude/plans/recursive-greeting-finch.md`, but that one was produced by a working tool, so changes go here.
 >
-> 구현하면서 확정되는 모델 구조와 세부값은 이 계획서가 아니라
-> **`IMPLEMENTATION.md`** 에 따로 쌓는다. 계획서는 "무엇을 왜 이렇게 하기로 했는가"를,
-> 구현서는 "실제로 무엇이 들어갔는가"를 담는다.
+> The model structure and detailed values settled during implementation are not kept in this plan. They accumulate separately in **`IMPLEMENTATION.md`**.
+>
+> - The plan records "what we decided to do and why".
+> - The implementation document records "what actually went in".
+>
+> **Note (2026-12).** This plan dates from August 2026. Some paths it names belong to the repository layout of that time and were removed in the 2026-12 cleanup: `topovlm_data/`, `nav_baseline/`, `encoders/`, `configs/`. They are kept in the tag `archive/pre-cleanup-2026-12`. The code that implements this plan is now in `pr2l/`.
 
 ## Context
 
-**무엇을 하려는가.** 논문 *Vision-Language Models Provide Promptable Representations for
-Reinforcement Learning* (Chen, Mees, Kumar, Levine, [arXiv:2402.02651](https://arxiv.org/abs/2402.02651),
-저장소 사본 `docs/papers/PR2L_arxiv_2402.02651.pdf`)의 **Habitat ObjectNav 모방학습 실험**
-(본문 Table 3)을 이 환경에서 그대로 재현한다.
+**What we want to do.** Reproduce, in this environment and as written, the **Habitat ObjectNav imitation-learning experiment** (main text, Table 3) of *Vision-Language Models Provide Promptable Representations for Reinforcement Learning*. The paper is by Chen, Mees, Kumar and Levine, [arXiv:2402.02651](https://arxiv.org/abs/2402.02651); a copy is at `docs/papers/PR2L_arxiv_2402.02651.pdf`.
 
-**왜 하는가.** 이 저장소는 지금까지 PR2L을 참조해 왔지만, 실제 구현은 여러 곳에서 논문과
-갈라져 있었다. 텍스트 토큰을 4개로 풀링했고, 주성분분석의 적용 순서가 달랐으며, 시간축이
-LSTM이 아니라 인과 마스킹 Transformer였고, 시각 백본 해상도가 224 px이 아니라 384 px이었다.
-각각은 그럴듯했지만 합쳐 놓으면 논문 수치와 비교할 수도, 차이가 났을 때 원인을 짚을 수도
-없었다. 이번에는 **논문이 명시한 것은 그대로 따르고, 논문이 침묵한 것은 원 출처에서 값을
-찾아 근거와 함께 기록**한 뒤 구현한다.
+**Why.** This repository had been citing PR2L, but the actual implementation had diverged from the paper in several places:
 
-**결과로 무엇을 얻는가.** 논문 Table 3(검증 2000 에피소드 평균 성공률 41.9 %)과 직접 비교
-가능한 재현 수치 하나, 그리고 "논문과 일치 / 의도적 이탈 / 논문 미명시(사용자와 합의)"로
-분류된 사양 대조표.
+- text tokens were pooled to 4;
+- PCA was applied in a different order;
+- the time axis was a causally masked Transformer, not an LSTM;
+- the vision backbone ran at 384 px, not 224 px.
 
----
+Each choice was plausible. Taken together, they made it impossible either to compare with the paper's numbers or to locate the cause when the numbers differed.
 
-## 1. 확정된 사양
+This time we **follow what the paper states as written**. Where the paper is silent, we **find the value in the original source and record it with its evidence** before implementing it.
 
-### 1.1 논문이 명시한 것 — 그대로 따른다
+**What we get out of it.**
 
-> **표를 읽을 때 주의.** 부록 C.2는 두 부분으로 나뉜다. 앞의 7개 항목은 조건 전체에 걸리고
-> ("we adopt many of the same design choices... but with a few critical differences"),
-> 뒤의 5개는 `"For PR2L-specific design choices:"` 아래에 있어 **PR2L 조건에만** 걸린다.
-> 아래 표에서 후자는 **[PR2L 조건 전용]**으로 표시한다. 이 구분을 흘리면 PCA와 입력 폭을
-> 파이프라인 전체의 상수로 착각하게 되고, 실제로 한 번 그렇게 됐다(§1.4).
-
-| 항목 | 값 | 근거 |
-|---|---|---|
-| VLM | Prismatic, DINOv2+SigLIP 시각 + Llama-2-7B-pure 언어, **224 px** | 부록 C.2 PR2L 1 |
-| 시각 토큰 | 256개(16×16) | 부록 C.2 PR2L 1 |
-| VLM 학습 | **없음 (완전 고정)** | 본문 3.1 |
-| 질문 | `"Would a {target} be found here? Why or why not?"` | 본문 4.3 |
-| CoT 미사용 조건 | 위 문장에서 `Why or why not?` 제거 | 본문 4.3 |
-| 디코딩 | 샘플링, **디코딩 직전 시드 고정**, **temperature 0.4**, **32–48 new tokens** | 부록 C.2 PR2L 4 |
-| 사용 층 | 마지막 **2개 층** | 부록 C.2 PR2L 3 |
-| 사용 위치 | 시각 + 질문 + 생성 답변 **전 위치** | 본문 3.1, 부록 I Listing 2 |
-| 시각 풀링 | 표현 추출 **후** 4×4 평균 풀링 → 16 토큰 | 부록 C.2 일반 5, Listing 2 주석 |
-| 차원 축소 | **[PR2L 조건 전용]** PCA **4096 → 1024** (궤적당 1프레임 무작위 표본으로 적합) | 부록 C.2 **PR2L** 2 — "To reduce the size of VLM representations **for PR2L**" |
-| 층 결합 | **[PR2L 조건 전용]** 토큰마다 두 층을 특징축으로 **stack → 2048** | 부록 C.2 **PR2L** 3 |
-| 정책 입력 투영 | `Linear(tf_embed_dim → 1024)`. **PR2L 조건에서 tf_embed_dim = 2048**, 이미지 인코더 조건에서는 2176 | Listing 1의 생성자 인자 + 부록 C.2 PR2L 5. 2048은 논문에 적힌 상수가 아니라 PR2L 3에서 유도된 값이다 |
-| 프레임 내 요약 | encoder 1층 + decoder 1층, **학습된 CLS 질의 토큰 1개**, d_model 1024 | 본문 3.2, Figure 2 |
-| 정책 Transformer | **nhead 1**, dim_feedforward 1024, dropout 0.1, ReLU, batch_first | 부록 I Listing 1: `torch.nn.Transformer(1024, 1, num_encoder_layers=1, num_decoder_layers=1, dim_feedforward=1024, batch_first=True)` — 두 번째 위치 인자가 nhead다. dropout·활성화는 인자를 주지 않아 PyTorch 기본값 0.1/ReLU |
-| 대조군 입력 폭 | 정책 입력 투영은 `Linear(tf_embed_dim → 1024)`이고 **조건마다 이 값만 바뀐다** | 부록 I Listing 1이 `tf_embed_dim`을 생성자 인자로 둠 |
-| 시간축 | **2층 LSTM** | 본문 4.2 |
-| 행동 | 4-way (STOP / FORWARD / TURN_LEFT 30° / TURN_RIGHT 30°) | 부록 C.1 |
-| 관찰 | RGB(480,640,3) + 위치(2) + 나침반(1) + 직전행동 one-hot(4) + 목표 one-hot(6). **깊이 제외** | 부록 C.1 |
-| 학습 | 모방학습(BC), 학습률 **1e-4**, **궤적 전체 단위 배치**, **40 epoch ≈ 40M 전이** | 부록 C.2 2·3·4 |
-| 손실 | 교차 엔트로피 + **inflection upweighting** + **정지·회전 1.5배 가중** | 부록 C.2 6 |
-| 정규화 | **이미지 증강 없음, 손실 정규화 없음** | 부록 C.2 7 |
-| 성공 기준 | Habitat 기본값 — 목표 관찰 지점 측지거리 **0.1 m** 이내에서 자발적 STOP | 부록 C.1 |
-
-### 1.2 논문이 침묵 — 원 출처에서 찾아 사용자와 합의한 것
-
-| 항목 | 채택값 | 근거 |
-|---|---|---|
-| LSTM 층수 | **2층** | VC-1 부록 A.2가 **직접 명시**한다 — "which is a **2-layer LSTM** for navigation and a 2-layer GRU for manipulation". PR2L 본문 4.2가 "the same LSTM-based recurrent architecture used by that work [VC-1]"이라 했으므로 추적된 값이다 |
-| LSTM 은닉 폭 | **2048** | **VC-1 공개 코드와 일치한다.** 논문 본문에는 폭이 없지만(`2048`도 hidden size 언급도 전무), `facebookresearch/eai-vc`의 `cortexbench/habitat_vc/configs/experiments/objectnav_il.yaml`이 `STATE_ENCODER: {hidden_size: 2048, rnn_type: LSTM, num_recurrent_layers: 2}`로 적는다. 즉 층수·폭·셀 종류 셋 다 저자들이 실제로 쓴 값과 같다. 파라미터 약 59 M |
-| 비시각 관찰 임베딩 | 위치 → FC 32-d, 나침반 → FC 32-d, 목표 one-hot → FC 32-d, 직전행동 → 32-d | PIRLNav §3 |
-| 옵티마이저 | **AdamW, weight decay 1e-6** | VC-1([arXiv:2303.18240](https://arxiv.org/abs/2303.18240)) 부록 A.3 |
-| 스케줄러 | 선형 감쇠, **전체 길이를 400M 전이로 가정**하고 40M에서 중단 (→ 학습률이 약 10 %만 내려감) | PR2L 부록 C.2 4의 문장을 그대로 구현 |
-| 배치 크기 | **16,384 전이** | VC-1 부록 A.3의 "approximate total of 400 million steps, utilizing 25,000 updates and 512 parallel environments"에서 유도. 나눗셈만 하면 16,000이지만 512 × 32 = 16,384가 25,000회로 409.6M이 되어 "approximately 400 million"에 더 맞는다. PR2L 본문의 "24k gradient steps ≈ 400M"과도 일치 |
-| 평가할 체크포인트 | **최종 40 epoch** | **VC-1과 다르다.** VC-1 부록 A.3은 "evaluated checkpoints after every 10M steps and only reported metrics for the checkpoints with the **highest validation success rate**"로 최고값을 보고한다. PR2L이 이 규약까지 물려받았는지는 밝히지 않았다. 최고값 보고는 상대 수치를 **높이는** 방향이라 우리 성공률이 높은 이유는 아니지만, 비교할 때 밝혀야 하는 차이다 |
-
-> **정정 (2026-08-22).** 이 표에 한때 "정책 Transformer — nhead 8"이 있었다. 부록 I의
-> Listing 1을 다시 읽은 결과 `torch.nn.Transformer(1024, 1, ...)`로 **헤드 수가 명시**돼
-> 있었으므로 §1.1로 옮기고 값을 1로 고쳤다. 헤드 수는 `nn.Transformer`의 파라미터 수를
-> 바꾸지 않으므로(1이든 8이든 78,717,476개) 정정 비용은 없었다. 8은 `num_heads=8`로 남겨
-> 두었고, 재현이 끝난 뒤의 실험 대상이다 — 헤드가 여럿이면 하나는 시각 토큰에, 다른 하나는
-> 생성된 문장에 붙을 수 있어 유리할 여지가 있다.
-
-### 1.3 논문 부록의 오기
-
-부록 C.1은 목표 물체 one-hot 크기를 **3**으로 적었으나, 본문과 Table 3은 6종(변기·침대·
-소파·의자·TV·화분)이고 검증 2000 에피소드가 6종에 걸쳐 있다. 부록 D의 단순화 설정(3종)
-값이 잘못 들어간 것으로 보고 **6**을 쓴다.
-
-### 1.4 이 표를 처음 만들 때 저지른 읽기 오류 두 가지
-
-둘 다 실행 전에 잡혀 비용은 0이었지만, 원인이 같은 종류라 남긴다. **논문을 찾던 값만 보고
-읽었고, 같은 자리에 있던 다른 값과 그 값이 걸리는 범위를 흘렸다.**
-
-**오류 1 — 조건별 값을 파이프라인 상수로 적었다.** PCA(4096→1024)와 입력 폭(2048)을 근거
-칸에 "PR2L 2", "PR2L 5"라고 적어 놓고도 값 칸에는 조건 표시 없이 적었다. 그래서 대조군을
-설계할 때 "이미지 인코더는 2176인데 입력이 2048로 고정이니 어떻게 맞추나"라는, 성립하지
-않는 문제를 만들어 냈다. 실제로는 PCA가 PR2L 전용이고 입력 폭은 Listing 1의 생성자 인자다.
-**§1.1 표 머리말의 [PR2L 조건 전용] 표기가 이 오류에 대한 대책이다.**
-
-**오류 2 — 인용한 코드를 끝까지 읽지 않았다.** §1.2에 nhead를 "논문 미명시"로 적으면서
-그 근거를 이렇게 썼다:
-
-> ff는 논문이 Minecraft(512:512)와 **Listing 1(1024:1024)** 모두에서 지킨 1:1 비율 유지
-
-즉 `torch.nn.Transformer(1024, 1, num_encoder_layers=1, num_decoder_layers=1,
-dim_feedforward=1024, batch_first=True)`에서 1·3·4·5번째 인자를 읽어 인용해 놓고 **2번째
-인자(nhead)만 건너뛰었다.** 그리고 그 자리에 "논문이 침묵하므로 8로 확대한다"는 근거를
-직접 써 넣었다. 없는 자유를 발명한 셈이다.
-
-**대책.** 논문의 코드 목록(Listing 1·2·3)은 값을 찾을 때가 아니라 **한 번에 전부** 읽고
-항목별 대조표로 남긴다. Listing 1은 IMPLEMENTATION.md §3.1에, Listing 3(`argmax`)은 §5에
-대조표가 있다. Listing 2는 Minecraft용(층을 concatenate)이라 Habitat과 다르며, 이 차이는
-부록 C.2 PR2L 3이 명시한다 — 우리는 stack을 쓴다.
+- One reproduction number directly comparable with the paper's Table 3 (41.9 % mean success over 2,000 validation episodes).
+- A specification table in which every item is classified as "matches the paper / deliberate deviation / not stated in the paper (agreed with the user)".
 
 ---
 
-## 2. 데이터 — Habitat-Web 사람 시연 (논문과 동일)
+## 1. Settled specification
 
-### 2.1 출처와 확인된 사실
+### 1.1 What the paper states — followed as written
 
-[huggingface.co/datasets/axel81/pirlnav](https://huggingface.co/datasets/axel81/pirlnav)의
-`objectnav_hm3d_hd` (PIRLNav이 배포하는 ObjectNav-HD). 라이선스 CC BY-NC 4.0.
+> **A caution when reading this table.** Appendix C.2 has two parts.
+>
+> - The first seven items apply to every condition ("we adopt many of the same design choices... but with a few critical differences").
+> - The last five sit under `"For PR2L-specific design choices:"` and apply **only to the PR2L conditions**. They are marked **[PR2L conditions only]** in the table below.
+>
+> Missing this split makes PCA and the input width look like constants of the whole pipeline. That actually happened once (§1.4).
 
-- 80개 장면 shard, **총 86.9 MB** (행동 열만 저장, RGB 없음)
-- 표본 shard(`1S7LAXRdDqK`) 직접 검증: 에피소드 1,134개, 평균 151.3 스텝, 중앙 95, 최대 854,
-  목표 6종, `is_thda` 전부 `null`(**합성 증강 없는 순수 사람 시연**), AMT 작업자 276명
-- 평균 151 스텝은 논문의 "사람 기준 150+ 스텝"과, 77k × 151 ≒ 12M는 "77k trajectories
-  (12M steps)"와 일치 → 논문이 쓴 바로 그 데이터
-- **80개 장면 자산이 전부 로컬에 있음**을 이름 대조로 확인 (`scene_datasets/hm3d/train/`,
-  navmesh·semantic 포함, 누락 0개)
-- **재렌더링 코드가 이미 있음**: `topovlm_data/habitat_web_render.py`,
-  `topovlm_data/habitat_web.py`, `configs/data/pr2l_habitat_web.yaml`.
-  다만 현재 MP3D 경로를 가리키므로 HM3D로 바꿔야 한다.
-
-### 2.2 부표본 — 논문과 동일하게 7,550 궤적
-
-부록 C.2 항목 1의 문장을 그대로 구현한다.
-
-> "we used a subset of the dataset, built by dividing the dataset by both target object and
-> scene, then **sampling every tenth demo**. This would ensure that our training data still
-> contained examples from every training scene + target object combination that existed."
-
-두 가지가 여기서 확정된다. 묶는 단위는 장면이나 물체 하나가 아니라 **(장면, 목표 물체) 쌍**
-이고, "every tenth"는 무작위 추출이 아니라 **고정 간격**이므로 시드가 없고 몇 번을 돌려도
-같은 결과가 나온다. (이 항목은 한때 "논문 미명시"로 분류했으나 원문 확인 결과 명시돼
-있었다. §1.2가 아니라 §1.1에 속한다.)
-
-조합별로 먼저 나누는 이유는 논문이 바로 다음 문장에 적어 두었다. 전체를 대상으로 그냥
-10분의 1을 뽑으면 예시가 하나도 남지 않는 조합이 생기고, 그러면 정책은 학습 때 본 적 없는
-물체를 그 건물에서 찾으라는 요구를 받게 된다. 따라서 **"조합 누락 0"은 보고용 통계가 아니라
-통과해야 하는 조건**으로 취급한다.
-
-### 2.3 저장 — 비압축, `/data`
-
-프레임당 크기를 표본 200궤적으로 실측한 결과 **정확히 900 KB**(480×640×3 uint8, 압축 없음)
-였다. 따라서 1.1 M 스텝의 RGB는 **약 990 GB**다.
-
-| 산출물 | 프레임당 | 총량 |
+| Item | Value | Evidence |
 |---|---|---|
-| RGB (1단계) | 900 KB | 990 GB |
-| 임베딩 — PR2L + CoT (약 76토큰 × 2048 × 4B) | 622 KB | 684 GB |
-| 임베딩 — PR2L, CoT 없음 | 622 KB | 684 GB |
-| 임베딩 — 이미지 인코더 (16토큰) | 131 KB | 144 GB |
-| | | **약 2.5 TB** |
+| VLM | Prismatic, DINOv2+SigLIP vision + Llama-2-7B-pure language, **224 px** | Appendix C.2 PR2L 1 |
+| Visual tokens | 256 (16×16) | Appendix C.2 PR2L 1 |
+| VLM training | **none (fully frozen)** | main text 3.1 |
+| Question | `"Would a {target} be found here? Why or why not?"` | main text 4.3 |
+| No-CoT condition | the sentence above without `Why or why not?` | main text 4.3 |
+| Decoding | sampling, **seed fixed just before decoding**, **temperature 0.4**, **32–48 new tokens** | Appendix C.2 PR2L 4 |
+| Layers used | the last **2 layers** | Appendix C.2 PR2L 3 |
+| Positions used | **every position** of visual + question + generated answer | main text 3.1, Appendix I Listing 2 |
+| Visual pooling | 4×4 average pooling **after** the read-out → 16 tokens | Appendix C.2 general 5, comment in Listing 2 |
+| Dimension reduction | **[PR2L conditions only]** PCA **4096 → 1024**, fitted on one randomly sampled frame per trajectory | Appendix C.2 **PR2L** 2 — "To reduce the size of VLM representations **for PR2L**" |
+| Combining layers | **[PR2L conditions only]** the two layers **stacked** along the feature axis per token **→ 2048** | Appendix C.2 **PR2L** 3 |
+| Policy input projection | `Linear(tf_embed_dim → 1024)`. **tf_embed_dim = 2048 in the PR2L conditions**, 2176 in the image-encoder condition | constructor argument in Listing 1 + Appendix C.2 PR2L 5. 2048 is not a constant written in the paper; it is derived from PR2L 3 |
+| Per-frame summary | 1 encoder layer + 1 decoder layer, **one learned CLS query token**, d_model 1024 | main text 3.2, Figure 2 |
+| Policy Transformer | **nhead 1**, dim_feedforward 1024, dropout 0.1, ReLU, batch_first | Appendix I Listing 1: `torch.nn.Transformer(1024, 1, num_encoder_layers=1, num_decoder_layers=1, dim_feedforward=1024, batch_first=True)` — the second positional argument is nhead. Dropout and activation are not passed, so PyTorch's defaults 0.1/ReLU apply |
+| Input width of the control | the policy input projection is `Linear(tf_embed_dim → 1024)`, and **only this value changes between conditions** | Appendix I Listing 1 makes `tf_embed_dim` a constructor argument |
+| Time axis | **2-layer LSTM** | main text 4.2 |
+| Actions | 4-way (STOP / FORWARD / TURN_LEFT 30° / TURN_RIGHT 30°) | Appendix C.1 |
+| Observations | RGB (480,640,3) + position (2) + compass (1) + previous-action one-hot (4) + goal one-hot (6). **No depth** | Appendix C.1 |
+| Training | imitation learning (BC), learning rate **1e-4**, **batches of whole trajectories**, **40 epochs ≈ 40M transitions** | Appendix C.2 items 2, 3, 4 |
+| Loss | cross-entropy + **inflection upweighting** + **stop and turn weighted 1.5×** | Appendix C.2 item 6 |
+| Regularisation | **no image augmentation, no loss regularisation** | Appendix C.2 item 7 |
+| Success criterion | Habitat default — the agent stops by itself within **0.1 m** geodesic distance of a goal viewpoint | Appendix C.1 |
 
-**저장 위치는 `/data/topovlm/habitat/` (저장소에서는 `data/habitat/`), 압축하지 않는다.**
-계산 노드에서 보이는 유일한 큰 공유 볼륨이고(88 TB 중 68 TB 여유), 큰 파일 순차 읽기에서
-`/scratch`보다 빠르다([[nfs-vs-scratch-io]]: 866 vs 552 MB/s). JPEG 등 손실 압축은 VLM
-입력 자체를 바꾸므로 쓰지 않는다.
+### 1.2 Where the paper is silent — found in the original source and agreed with the user
 
-**RGB는 중간 산출물이다.** 인코딩 3종이 모두 끝나고 검증되면 지운다. 그때까지 붙들고 있는
-이유는 조건마다 프롬프트가 달라 임베딩을 공유할 수 없고, 저장하지 않으면 같은 장면을 세 번
-다시 렌더링해야 하기 때문이다. 최대 점유 2.5 TB, 이후 정상 상태 1.5 TB.
+| Item | Value adopted | Evidence |
+|---|---|---|
+| LSTM layers | **2** | VC-1 Appendix A.2 **states it directly** — "which is a **2-layer LSTM** for navigation and a 2-layer GRU for manipulation". PR2L main text 4.2 says "the same LSTM-based recurrent architecture used by that work [VC-1]", so this value is traced |
+| LSTM hidden width | **2048** | **Matches VC-1's released code.** The paper never gives a width (neither `2048` nor any hidden size appears). But `cortexbench/habitat_vc/configs/experiments/objectnav_il.yaml` in `facebookresearch/eai-vc` says `STATE_ENCODER: {hidden_size: 2048, rnn_type: LSTM, num_recurrent_layers: 2}`. So layers, width and cell type all match what the authors actually used. About 59 M parameters |
+| Non-visual observation embeddings | position → FC 32-d, compass → FC 32-d, goal one-hot → FC 32-d, previous action → 32-d | PIRLNav §3 |
+| Optimiser | **AdamW, weight decay 1e-6** | VC-1 ([arXiv:2303.18240](https://arxiv.org/abs/2303.18240)) Appendix A.3 |
+| Schedule | linear decay, **assuming a total length of 400M transitions** and stopping at 40M (→ the learning rate falls only about 10 %) | implements the sentence in PR2L Appendix C.2 item 4 as written |
+| Batch size | **16,384 transitions** | derived from VC-1 Appendix A.3's "approximate total of 400 million steps, utilizing 25,000 updates and 512 parallel environments". Plain division gives 16,000, but 512 × 32 = 16,384 over 25,000 updates gives 409.6M, which fits "approximately 400 million" better. It also agrees with PR2L's "24k gradient steps ≈ 400M" |
+| Checkpoint evaluated | **the final, epoch 40** | **Differs from VC-1.** VC-1 Appendix A.3 "evaluated checkpoints after every 10M steps and only reported metrics for the checkpoints with the **highest validation success rate**", i.e. it reports the best. PR2L does not say whether it inherited this convention. Reporting the best can only **raise** a number, so it does not explain why our success rate is higher. It is still a difference that must be stated when comparing |
 
-### 2.4 렌더링 방식
+> **Correction (2026-08-22).** This table once said "policy Transformer — nhead 8".
+>
+> - Rereading Listing 1 in Appendix I showed that **the head count is stated**: `torch.nn.Transformer(1024, 1, ...)`. The entry was therefore moved to §1.1 and the value changed to 1.
+> - The head count does not change the parameter count of `nn.Transformer` (78,717,476 with 1 or with 8), so the correction cost nothing.
+> - 8 remains available as `num_heads=8`, to be tried after the reproduction. With several heads, one could attend to the visual tokens and another to the generated sentence, which might help.
 
-`reference_replay`는 행동만 담고 `agent_state`가 `null`이다. Habitat의 관찰·행동·동역학이
-결정적이므로(부록 C.1), 에피소드의 `start_position`/`start_rotation`에서 시작해 행동 열을
-재생하면 RGB와 자세가 모두 정확히 복원된다.
+### 1.3 A typo in the paper's appendix
 
-### 2.5 쓰지 않는 데이터 — 이유를 남긴다
+Appendix C.1 gives the goal-object one-hot size as **3**. But the main text and Table 3 use 6 kinds (toilet, bed, sofa, chair, TV, plant), and the 2,000 validation episodes span all 6. We take the 3 to be a value carried over from Appendix D's simplified setting (3 kinds) and use **6**.
 
-- **로컬 `sources/habitat_web_hf_metadata`**: MP3D THDA 70k. 전수 분석 결과 56장면 /
-  70,176 에피소드 중 **10,091개가 합성 THDA**이고 목표가 **28종**이다. 논문의 HM3D 6종 설정이
-  아니며, MP3D 장면 자산도 예제 1개만 있고 별도 동의 절차가 필요하다.
-- **기존 `pr2l_hm3d_objectnav`** (6,000궤적 / 333 k 스텝 / RGB 303 GB): 출처가
-  `hm3d_objectnav_shortest_path`, 즉 목표 좌표를 아는 최단 경로 추종기라 평균 55.5 스텝으로
-  끝나고 라벨에 탐색 행동이 없다. 논문 Table 3과 같은 것을 재지 못한다.
-  (참고로 이 데이터에는 길이 ≤1 궤적이 961개(16 %) 있고, 검증 매니페스트의 `scene_id`에
-  `data/habitat/scene_datasets/`가 두 번 들어간 경로 버그가 있다.)
+### 1.4 Two reading mistakes made when this table was first written
 
-### 2.6 공통 주의
+Both were caught before anything ran, so they cost nothing. They are kept because they share one cause: **we read the paper only for the value we were looking for, and missed the other values in the same place and the scope those values apply to.**
 
-- **위치·나침반**: RGB를 렌더링하는 같은 재생 과정에서 매 스텝의 좌표와 방위각을 함께
-  기록한다. 직전 행동은 행동 배열에서 바로 유도한다. 별도 단계가 필요 없다.
-- **기존 임베딩 `embeddings/pr2l_hm3d_bc/`(5.5 GB)는 재사용하지 않는다.** 세 가지가 다르다 —
-  (1) 토큰이 16개뿐이라 질문·생성 텍스트 위치가 없음, (2) PCA가 8192→1024로 층을 먼저 쌓았고
-  논문은 4096→1024 후 stack하여 2048, (3) `frame_stride=4`로 네 프레임에 하나만 남긴 위상
-  그래프 형식. 데이터 자체도 최단경로 출처라 바뀐다.
+**Mistake 1 — condition-specific values written down as pipeline constants.**
+
+- The evidence column for PCA (4096→1024) and the input width (2048) said "PR2L 2" and "PR2L 5", yet the value column carried no condition marker.
+- That created a problem that does not exist when we designed the control: "the image encoder is 2176 wide but the input is fixed at 2048, so how do we make it fit?"
+- In fact PCA is PR2L-only, and the input width is a constructor argument of Listing 1.
+- **The [PR2L conditions only] marker in the §1.1 table header is the remedy for this mistake.**
+
+**Mistake 2 — not reading quoted code to the end.** When §1.2 listed nhead as "not stated in the paper", it gave this reason:
+
+> ff keeps the 1:1 ratio the paper keeps in both Minecraft (512:512) and **Listing 1 (1024:1024)**
+
+So we had read and quoted the 1st, 3rd, 4th and 5th arguments of `torch.nn.Transformer(1024, 1, num_encoder_layers=1, num_decoder_layers=1, dim_feedforward=1024, batch_first=True)` and **skipped only the 2nd (nhead)**. In its place we wrote our own justification: "the paper is silent, so we widen it to 8". We had invented a freedom that did not exist.
+
+**Remedy.** Read the paper's code listings (Listings 1, 2, 3) **in full at once**, not when hunting for a value, and keep an item-by-item comparison table.
+
+- The table for Listing 1 is in IMPLEMENTATION.md §3.1, and the one for Listing 3 (`argmax`) in §5.
+- Listing 2 is for Minecraft (it concatenates layers) and differs from Habitat. Appendix C.2 PR2L 3 states that difference; we stack.
 
 ---
 
-## 3. 구현 순서
+## 2. Data — Habitat-Web human demonstrations (same as the paper)
 
-각 단계는 앞 단계의 산출물만 필요로 하므로 순서대로 검증하며 진행한다.
+### 2.1 Source and confirmed facts
 
-0. **데이터 확보와 부표본 선정** — `pr2l/subsample.py`.
-   CPU만 사용, slurm 불필요.
-   (파일 이름은 `select.py`로 두면 안 된다 — 표준 라이브러리 `select` 모듈을 가려
-   `huggingface_hub` 임포트가 깨진다.)
-   - `objectnav_hm3d_hd` 80 shard(86.9 MB)를
-     `/data/topovlm/habitat/sources/pirlnav_hf/objectnav_hm3d_hd/train/content/`로 내려받는다.
-   - **1차 검증 — 내려받은 것이 논문이 쓴 데이터인가**: 총 궤적 77 k, 총 스텝 12 M,
-     평균 길이 159, 장면 80, 목표 6종(각 ±20 %, 장면·물체는 정확히). 어긋나면 멈춘다.
-   - §2.2의 규칙대로 (장면, 물체) 조합별 stride 10으로 선정.
-   - **2차 검증 — 부표본이 논문과 같은가**: 궤적 약 7,550, 스텝 약 1.1 M(각 ±20 %),
-     장면 80, 목표 6종, **조합 누락 0**. 어긋나면 선정 파일을 쓰지 않고 멈춘다.
-   - 산출물: `episode_selections/pr2l_habitat_web_hd/train_every_tenth.jsonl`
-   - **평가용 데이터도 이때 함께 받는다**: 로컬에는 ObjectNav HM3D **v2**판만 있는데
-     (`datasets/objectnav/hm3d/v2/`, 검증 36장면), 사람 시연은 v1 장면을 참조하고 논문의
-     "검증 20장면 2000 에피소드"도 v1 기준이다. `objectnav_hm3d_v1`을 따로 받아야 5단계를
-     논문과 같은 조건으로 돌릴 수 있다.
-1. **재생 렌더링** — `topovlm_data/habitat_web_render.py`로 궤적별 RGB `(T,480,640,3)` uint8과
-   행동 `(T,)`을 만들고, **같은 재생에서 매 스텝 `(x, y, yaw)`도 함께 기록**한다.
-   `nav_baseline/env.py`의 `open_scene`/`reset_to`/`ACTION_NAME`을 재사용한다.
-   검증: 마지막 스텝의 위치가 목표 관찰 지점 0.1 m 이내인 비율(사람 시연이므로 높아야 함),
-   그리고 소량 표본으로 먼저 돌려 1.0 TB 전체 소요 시간을 추정.
-2. **VLM 인코딩** — `encoders/prismatic.py`를 224 px·전 토큰 위치 반환으로 맞춘다.
-   프레임당 `[16 + 질문토큰 + 32~48, 4096] × 2층`을 얻고, 층별 PCA(4096→1024) 적용 후 stack →
-   `[N, 2048]`. PCA는 궤적당 1프레임 표본으로 먼저 적합해 저장하고 이후 고정.
-   검증: 같은 프레임을 다른 목표로 인코딩했을 때 시각 토큰이 동일한지, 텍스트 토큰이 다른지.
-3. **정책** — 1.1·1.2의 사양대로 구현. `Linear(2048→1024)` → CLS Transformer → 비시각 임베딩
-   결합 → 2층 2048 LSTM → 4-way. 가변 토큰 수를 위한 패딩 마스크 필수.
-   검증: 파라미터 수가 Transformer 약 16.8 M + LSTM 약 59 M인지 확인.
-4. **학습** — AdamW(lr 1e-4, wd 1e-6), 400M 기준 선형 감쇠 스케줄, 궤적 단위 배치 16,384 전이
-   (gradient accumulation), 40 epoch, inflection + 정지·회전 1.5배 가중.
-5. **평가** — 미지의 검증 장면에서 폐루프 롤아웃. 성공 = 목표 관찰 지점 0.1 m 이내 자발적 STOP.
-   목표 물체별로 나눠 보고하고, **출발 측지거리 0–2 / 2–4 / 4–6 / 6+ m 구간별 성공률도 함께
-   낸다** (전체 성공률 하나로는 먼 에피소드의 붕괴가 가려진다).
-   - **장면 메시는 실행 노드의 `/scratch`로 캐시한다.** 평가는 에피소드마다 장면을 열고
-     닫으므로 메시 적재가 반복되는데, 이건 작고 무작위한 읽기가 많은 패턴이라 NFS 왕복
-     지연이 지배한다([[nfs-vs-scratch-io]]의 실측에서 장면 캐시가 13.5초 → 0.1초).
-     반대로 RGB·임베딩처럼 큰 파일을 통째로 훑는 것은 `/data`가 더 빠르므로 옮기지 않는다.
-6. **대조군** — 논문 Table 3의 세 조건 중 우리가 재현하는 두 가지.
+`objectnav_hm3d_hd` at [huggingface.co/datasets/axel81/pirlnav](https://huggingface.co/datasets/axel81/pirlnav) (ObjectNav-HD as distributed by PIRLNav). Licence CC BY-NC 4.0.
 
-   | 조건 | Table 3 | 표현 | 정책 입력 폭 |
+- 80 scene shards, **86.9 MB in total** (action sequences only, no RGB).
+- One shard (`1S7LAXRdDqK`) checked directly:
+  - 1,134 episodes; mean 151.3 steps, median 95, max 854;
+  - 6 goal kinds;
+  - `is_thda` all `null` (**pure human demonstrations, no synthetic augmentation**);
+  - 276 AMT workers.
+- This is the very data the paper used:
+  - a mean of 151 steps matches the paper's "150+ steps for humans";
+  - 77k × 151 ≈ 12M matches "77k trajectories (12M steps)".
+- **All 80 scene assets are present locally**, confirmed by matching names (`scene_datasets/hm3d/train/`, navmesh and semantics included, 0 missing).
+- **Re-rendering code already exists**: `topovlm_data/habitat_web_render.py`, `topovlm_data/habitat_web.py`, `configs/data/pr2l_habitat_web.yaml`. It currently points at MP3D paths, though, and must be switched to HM3D.
+
+### 2.2 Subsample — 7,550 trajectories, as in the paper
+
+We implement the sentence of Appendix C.2 item 1 as written.
+
+> "we used a subset of the dataset, built by dividing the dataset by both target object and scene, then **sampling every tenth demo**. This would ensure that our training data still contained examples from every training scene + target object combination that existed."
+
+Two things are settled here.
+
+- The grouping unit is neither the scene nor the object alone but the **(scene, goal object) pair**.
+- "Every tenth" is a **fixed stride**, not random sampling. There is no seed, and every run gives the same result.
+
+(This item was once classified as "not stated in the paper", but the original states it. It belongs in §1.1, not §1.2.)
+
+The paper gives the reason for splitting by combination first in the very next sentence. Taking a plain tenth of the whole set would leave some combinations with no example at all. The policy would then be asked to find, in that building, an object it never saw there in training. So **"zero lost combinations" is a condition that must pass, not a statistic to report**.
+
+### 2.3 Storage — uncompressed, on `/data`
+
+We measured the size per frame on a sample of 200 trajectories: **exactly 900 KB** (480×640×3 uint8, uncompressed). The RGB for 1.1 M steps is therefore **about 990 GB**.
+
+| Output | Per frame | Total |
+|---|---|---|
+| RGB (step 1) | 900 KB | 990 GB |
+| Embeddings — PR2L + CoT (about 76 tokens × 2048 × 4 B) | 622 KB | 684 GB |
+| Embeddings — PR2L, no CoT | 622 KB | 684 GB |
+| Embeddings — image encoder (16 tokens) | 131 KB | 144 GB |
+| | | **about 2.5 TB** |
+
+**Storage goes in `/data/topovlm/habitat/` (`data/habitat/` from the repository) and is not compressed.**
+
+- It is the only large shared volume the compute nodes can see (68 TB free of 88 TB).
+- It is faster than `/scratch` for sequential reads of large files ([[nfs-vs-scratch-io]]: 866 vs 552 MB/s).
+- Lossy compression such as JPEG would change the VLM input itself, so we do not use it.
+
+**RGB is an intermediate output.** It is deleted once all three encodings are done and verified.
+
+- It is kept until then because each condition uses a different prompt, so embeddings cannot be shared. Without the RGB, the same scenes would have to be rendered three times.
+- Peak usage is 2.5 TB, then 1.5 TB steady.
+
+### 2.4 How rendering works
+
+`reference_replay` holds only actions; its `agent_state` is `null`. Habitat's observations, actions and dynamics are deterministic (Appendix C.1). So starting from the episode's `start_position`/`start_rotation` and replaying the action sequence restores both the RGB and the poses exactly.
+
+### 2.5 Data we do not use — with reasons
+
+- **The local `sources/habitat_web_hf_metadata`** is MP3D THDA 70k.
+  - A full scan found 56 scenes / 70,176 episodes, of which **10,091 are synthetic THDA**, and the goals span **28 kinds**.
+  - That is not the paper's HM3D 6-kind setting.
+  - Only one MP3D scene asset is present, and the rest need a separate consent procedure.
+- **The existing `pr2l_hm3d_objectnav`** (6,000 trajectories / 333 k steps / 303 GB of RGB).
+  - Its source is `hm3d_objectnav_shortest_path`, a shortest-path follower that knows the goal coordinates.
+  - Episodes end after a mean of 55.5 steps, and the labels contain no exploration.
+  - It cannot measure the same thing as the paper's Table 3.
+  - For reference, it also has 961 trajectories (16 %) of length ≤1, and a path bug: `data/habitat/scene_datasets/` appears twice in the `scene_id` of the validation manifest.
+
+### 2.6 General cautions
+
+- **Position and compass.** The replay that renders the RGB also records the coordinates and heading at every step. The previous action follows directly from the action array. No separate step is needed.
+- **The existing embeddings `embeddings/pr2l_hm3d_bc/` (5.5 GB) are not reused.** They differ in three ways:
+  1. they have only 16 tokens, so no question or generated-text positions;
+  2. their PCA stacked the layers first (8192→1024), whereas the paper reduces 4096→1024 and then stacks to 2048;
+  3. they are in a topological-graph format with `frame_stride=4`, keeping one frame in four.
+
+  The data itself also changes, since those came from a shortest-path follower.
+
+---
+
+## 3. Implementation order
+
+Each step needs only the outputs of the steps before it, so we go in order and verify as we go.
+
+0. **Get the data and choose the subsample** — `pr2l/subsample.py`. CPU only, no slurm. (The file must not be named `select.py`: that shadows the standard library's `select` module and breaks the `huggingface_hub` import.)
+   - Download the 80 shards of `objectnav_hm3d_hd` (86.9 MB) to `/data/topovlm/habitat/sources/pirlnav_hf/objectnav_hm3d_hd/train/content/`.
+   - **Check 1 — is the download the data the paper used?**
+     - Totals within ±20 %: 77 k trajectories, 12 M steps, mean length 159.
+     - Exact: 80 scenes, 6 goal kinds.
+     - Stop if anything disagrees.
+   - Select with a stride of 10 per (scene, object) combination, following §2.2.
+   - **Check 2 — does the subsample match the paper?**
+     - Within ±20 %: about 7,550 trajectories, about 1.1 M steps.
+     - Exact: 80 scenes, 6 goal kinds, **zero lost combinations**.
+     - If anything disagrees, stop without writing the selection file.
+   - Output: `episode_selections/pr2l_habitat_web_hd/train_every_tenth.jsonl`
+   - **Get the evaluation data at the same time.**
+     - Locally there is only ObjectNav HM3D **v2** (`datasets/objectnav/hm3d/v2/`, 36 validation scenes).
+     - The human demonstrations refer to v1 scenes, and the paper's "2,000 episodes in 20 validation scenes" is also v1.
+     - `objectnav_hm3d_v1` must be downloaded separately to run step 5 under the paper's conditions.
+1. **Replay rendering** — `topovlm_data/habitat_web_render.py`.
+   - It produces RGB `(T,480,640,3)` uint8 and actions `(T,)` per trajectory, and **records `(x, y, yaw)` at every step in the same replay**.
+   - It reuses `open_scene`/`reset_to`/`ACTION_NAME` from `nav_baseline/env.py`.
+   - Check: the share of trajectories whose last position is within 0.1 m of a goal viewpoint (it should be high, since these are human demonstrations).
+   - Run a small sample first to estimate the time for the whole 1.0 TB.
+2. **VLM encoding** — adapt `encoders/prismatic.py` to 224 px and to return every token position.
+   - Each frame gives `[16 + question tokens + 32–48, 4096] × 2 layers`.
+   - Apply per-layer PCA (4096→1024), then stack → `[N, 2048]`.
+   - The PCA is fitted first on one frame per trajectory, saved, and then held fixed.
+   - Check: when the same frame is encoded with different goals, the visual tokens must be identical and the text tokens must differ.
+3. **Policy** — implemented to the specification in 1.1 and 1.2.
+   - `Linear(2048→1024)` → CLS Transformer → concatenate non-visual embeddings → 2-layer 2048 LSTM → 4-way.
+   - A padding mask for the variable token count is required.
+   - Check: about 16.8 M parameters in the Transformer and about 59 M in the LSTM.
+4. **Training** — AdamW (lr 1e-4, wd 1e-6), linear decay scheduled on 400M, trajectory-level batches of 16,384 transitions (gradient accumulation), 40 epochs, inflection + stop/turn weighting of 1.5×.
+5. **Evaluation** — closed-loop rollouts in unseen validation scenes. Success = the agent stops by itself within 0.1 m of a goal viewpoint.
+   - Report by goal object, and **also report success by starting geodesic distance: 0–2 / 2–4 / 4–6 / 6+ m**. A single overall rate hides the collapse on distant episodes.
+   - **Cache scene meshes on the executing node's `/scratch`.**
+     - Evaluation opens and closes a scene for every episode, so meshes are loaded again and again.
+     - That pattern is many small random reads, which NFS round-trip latency dominates. In the measurements in [[nfs-vs-scratch-io]], the scene cache took a load from 13.5 s to 0.1 s.
+     - Conversely, sweeping whole large files such as RGB and embeddings is faster from `/data`, so those are not moved.
+6. **Controls** — the two of the three Table 3 conditions that we reproduce.
+
+   | Condition | Table 3 | Representation | Policy input width |
    |---|---|---|---|
-   | PR2L + CoT | 41.9 % | 시각 16 + 질문 21 + 생성 32~48 | 2048 |
-   | PR2L CoT 없음 | 27.8 % | 시각 16 + 질문(짧음) | 2048 |
-   | VLM 이미지 인코더 | 11.6 % | 시각 백본 패치만, 4×4 풀링 후 16 | **2176** |
+   | PR2L + CoT | 41.9 % | visual 16 + question 21 + generated 32–48 | 2048 |
+   | PR2L without CoT | 27.8 % | visual 16 + question (short) | 2048 |
+   | VLM image encoder | 11.6 % | vision-backbone patches only, 16 after 4×4 pooling | **2176** |
 
-   이미지 인코더 조건의 사양은 논문이 세 문장으로 확정한다.
-   - **PCA를 적용하지 않는다.** 부록 C.2의 PCA 항목은 "For PR2L-specific design choices"
-     아래에 있고, 문장도 `"To reduce the size of VLM representations for PR2L"`로 시작한다.
-   - **4×4 평균 풀링은 적용한다.** 부록 C.2 일반 5는 "policies that receive visual
-     observations as a sequence of tokens"에 걸리는 규칙이고, 이 조건이 정확히 그것이다.
-   - **입력 폭은 2176.** `dinosiglip-vit-so-224px`는 DINOv2 ViT-L(1024)과
-     SigLIP SO400M(1152)을 이어 붙이고(`dinosiglip_vit.py`의 `embed_dim`), 패치는 256개다.
-     Listing 1의 `tf_embed_dim`에 이 값을 넣으면 되고, 그 뒤 d_model 1024부터는 전부 동일하다.
-     층 stack(→2048)은 PR2L 전용 항목 3이므로 적용하지 않는다(층이 하나뿐이다).
+   Three sentences of the paper settle the image-encoder condition.
+   - **No PCA.** The PCA item of Appendix C.2 sits under "For PR2L-specific design choices", and its sentence begins `"To reduce the size of VLM representations for PR2L"`.
+   - **4×4 average pooling is applied.** Appendix C.2 general 5 is a rule for "policies that receive visual observations as a sequence of tokens", which is exactly this condition.
+   - **The input width is 2176.**
+     - `dinosiglip-vit-so-224px` concatenates DINOv2 ViT-L (1024) and SigLIP SO400M (1152) (`embed_dim` in `dinosiglip_vit.py`) and has 256 patches.
+     - This value goes into Listing 1's `tf_embed_dim`, and everything from d_model 1024 on is identical.
+     - The layer stack (→2048) is PR2L-only item 3 and is not applied; there is only one layer.
 
-   **정책 구조는 셋 다 동일하게 유지** — 부록 C.2 일반 5가 명시한 통제 조건이다. 입력
-   투영의 폭만 조건에 따라 달라지는데, 그것이 Listing 1이 `tf_embed_dim`을 인자로 둔 이유다.
+   **The policy architecture is kept identical across all three.** This is the control condition stated in Appendix C.2 general 5. Only the width of the input projection changes with the condition, which is why Listing 1 makes `tf_embed_dim` an argument.
 
-   **논문이 통제하지 않은 것 하나는 결과에 함께 적는다.** 부록 D는 "Habitat에서는 시각
-   임베딩 열이 길수록 성능이 좋은 경향"을 관찰하고 단순화 설정에서는 길이를 맞췄으나,
-   본문 Table 3에서는 맞추지 않았다(이미지 인코더 16토큰 vs PR2L 70~85토큰). 따라서
-   41.9 대 11.6에는 프롬프팅 효과와 열 길이 효과가 섞여 있다. 반면 41.9 대 27.8은 양쪽 다
-   질문 토큰을 가지므로 이 교란에서 비교적 자유롭다.
+   **One thing the paper did not control is reported alongside the results.**
+   - Appendix D observes that "in Habitat, longer visual-embedding sequences tend to perform better" and equalises the lengths in the simplified setting.
+   - The main text's Table 3 does not equalise them: 16 tokens for the image encoder vs 70–85 for PR2L.
+   - So 41.9 vs 11.6 mixes the prompting effect with a sequence-length effect.
+   - 41.9 vs 27.8, by contrast, is relatively free of this confound, since both sides have question tokens.
 
 ---
 
-## 4. 검증
+## 4. Verification
 
-- **단위**: PCA 적합/적용의 왕복 오차, 패딩 마스크가 있을 때와 없을 때 CLS 요약이 달라지는지,
-  inflection 가중이 행동 전환 지점에만 붙는지.
-- **통합**: 소규모 표본(장면 2개)으로 1~5단계를 끝까지 한 번 통과시켜 성공률이 0이 아닌지 확인.
-- **논문 대조**: 최종적으로 §1.1/§1.2/§2의 각 항목을 "일치 / 의도적 이탈 / 논문 미명시"로
-  분류한 표를 문서에 남긴다.
+- **Unit checks.**
+  - The round-trip error of fitting and applying PCA.
+  - Whether the CLS summary changes with and without the padding mask.
+  - Whether the inflection weight lands only where the action changes.
+- **Integration.** Run steps 1–5 end to end once on a small sample (2 scenes) and confirm that success is not zero.
+- **Against the paper.** Finally, leave a table in the document that classifies every item of §1.1, §1.2 and §2 as "matches / deliberate deviation / not stated in the paper".
 
-## 5. 알려진 위험
+## 5. Known risks
 
-- **VLM 인코딩을 세 번 해야 한다.** 대조군 1·2번은 프롬프트가 달라 임베딩을 공유할 수 없다.
-  즉 1.1 M 프레임 인코딩이 두 번(CoT 有/無), 생성이 없는 이미지 인코더가 한 번이다.
-  논문은 A5000 16대를 썼다.
-- **평가가 학습 데이터 인코딩과 맞먹는다.** 5단계는 폐루프라 **매 스텝 VLM을 호출**한다.
-  검증 2000 에피소드 × 스텝당 1회이고 실패 에피소드는 최대 500스텝까지 간다. 조건 3개면
-  학습용 인코딩과 비슷한 규모의 연산이 평가에만 한 번 더 든다. 논문이 "데이터 생성과 평가는
-  A5000 16대로 병렬화했다"고 적은 이유가 이것이다.
-- **위 두 가지는 1·2단계 파일럿에서 프레임당 시간을 실측한 뒤 합산해 보고한다.** 그 숫자가
-  나오기 전에는 검증 에피소드 수나 조건 수를 줄이지 않는다. 미리 줄이면 논문 비교 가능성만
-  잃고 얼마나 절약되는지도 모르는 채로 결정하는 셈이다.
-- **임베딩 dtype이 논문에 없다.** float32면 1.5 TB, float16이면 0.77 TB로 두 배 차이가 난다.
-  2단계 착수 전에 사용자와 정한다.
-- **논문이 재현되지 않을 경우의 판별.** §1.2의 6개 항목(논문 미명시분)이 가장 유력한 원인
-  후보이므로, 결과가 어긋나면 이 항목들부터 하나씩 흔들어 본다.
+- **The VLM encoding has to run three times.**
+  - Controls 1 and 2 use different prompts, so they cannot share embeddings.
+  - That means encoding 1.1 M frames twice (with and without CoT), plus one pass of the image encoder, which does no generation.
+  - The paper used 16 A5000s.
+- **Evaluation costs about as much as encoding the training data.**
+  - Step 5 is closed-loop, so it **calls the VLM at every step**: 2,000 validation episodes × one call per step, and failed episodes run up to 500 steps.
+  - With three conditions, evaluation alone needs about as much compute again as the training encoding.
+  - This is why the paper says "data generation and evaluation were parallelised over 16 A5000s".
+- **The two items above are reported after measuring the time per frame in the step 1 and 2 pilots.**
+  - We do not reduce the number of validation episodes or conditions before those numbers exist.
+  - Cutting early would only lose comparability with the paper, and the decision would be made without knowing how much it saves.
+- **The paper does not give the embedding dtype.** float32 needs 1.5 TB and float16 0.77 TB, a factor of two. To be settled with the user before step 2 starts.
+- **If the paper does not reproduce.** The six items of §1.2 (not stated in the paper) are the most likely causes. If the results disagree, vary these first, one at a time.
 
 ---
 
-## 6. 남은 작업 (2026-08-23 기준)
+## 6. Remaining work (as of 2026-08-23)
 
-### 6.0 목표가 바뀌었다 — 재현이 아니라 구현 가능성
+### 6.0 The goal changed — feasibility of implementation, not reproduction
 
-사용자가 목표를 분명히 했다: **논문의 모델을 그대로 구현할 수 있는지 판별하는 것**이지 논문의
-수치를 재현하는 것이 아니다. 여기에 조금씩 변화를 주어 새 연구를 진행할 예정이다.
+The user clarified the goal: **to determine whether the paper's model can be implemented as written**, not to reproduce the paper's numbers. New research will then proceed by changing it bit by bit.
 
-이 목표가 조건 선택을 바꾼다.
+This goal changes which conditions to run.
 
-| 조건 | 결정 | 이유 |
+| Condition | Decision | Reason |
 |---|---|---|
-| **PR2L + CoT** | **진행** | 논문의 모델 그 자체 |
-| **이미지 인코더** | **진행** | 새 코드 경로(LLM 우회, 폭 2176, PCA·stack 없음)를 요구하므로 구현 능력을 실제로 증명한다. 값도 싸다 |
-| PR2L CoT 없음 | **보류** | **새 코드가 0줄.** `build_prompt`가 고르는 문자열 하나만 다르고 추출·풀링·PCA·stack·정책이 전부 같은 경로를 탄다. 구현 능력을 더 증명하지 않는다 |
+| **PR2L + CoT** | **run** | the paper's model itself |
+| **Image encoder** | **run** | it needs a new code path (bypassing the LLM, width 2176, no PCA or stack), so it really proves the ability to implement. It is also cheap |
+| PR2L without CoT | **on hold** | **zero lines of new code.** Only the string `build_prompt` picks differs; read-out, pooling, PCA, stack and policy all follow the same path. It proves nothing more about implementation |
 
-보류이지 취소가 아니다. 두 가지 때문에 되살릴 값이 있다 — 앞으로의 연구가 프롬프트를 바꾸는
-쪽이라면 CoT 없음은 **논문에 정답(27.8 %)이 적힌 유일한 눈금**이고, 검증 장면 숫자 하나만으로는
-"구현이 맞고 학습이 부족"과 "구현이 미묘하게 틀림"을 가를 기준이 없다. **CoT > CoT 없음이라는
-순서**는 절대값보다 강한 진단이다.
+On hold, not cancelled. Two reasons make it worth reviving.
 
-### 6.1 평가 규모: 검증 500 에피소드
+- If future research changes the prompt, no-CoT is **the only marker for which the paper gives the right answer (27.8 %)**.
+- A single number from the validation scenes cannot separate "the implementation is right and training is short" from "the implementation is subtly wrong". **The ordering CoT > no-CoT** is a stronger diagnostic than any absolute value.
 
-논문은 2,000이다. A단계 실측으로 에피소드당 303초가 나왔으므로 2,000이면 조건당 168 GPU-시간,
-500이면 42 GPU-시간이다. 재려는 격차가 30 %p인데 500의 표준오차는 2.2 %p라 판정에 충분하다.
+### 6.1 Evaluation size: 500 validation episodes
 
-### 6.2 순서와 상태
+The paper uses 2,000. The stage-A measurement gave 303 s per episode. That is 168 GPU-hours per condition for 2,000 episodes and 42 for 500. The gap we want to measure is 30 %p, and the standard error at 500 is 2.2 %p, which is enough to decide.
 
-| # | 작업 | 상태 | 규모 |
+### 6.2 Order and status
+
+| # | Task | Status | Size |
 |---|---|---|---|
-| 1 | CoT 인코딩 (7,824궤적) | **진행 중** (10330, 12샤드) | 약 19h / rtx3090 ×4 |
-| 2 | 이미지 인코더 인코딩 | **진행 중** (10339, 6샤드) | 15 GPU-h, 22.5 프레임/s 실측 |
-| 3 | CoT 학습 | 대기 | 40 epoch, 약 11h |
-| 4 | 이미지 인코더 학습 | 대기 | 토큰이 16개뿐이라 더 빠름 |
-| 5 | 검증 장면 평가 ×2조건 | 대기 | 500 에피소드, 조건당 약 42 GPU-h |
-| 6 | **PCA 그림** | **보류** (§6.3) | 롤아웃은 완료, 인코딩부터 남음 |
+| 1 | CoT encoding (7,824 trajectories) | **running** (10330, 12 shards) | about 19 h / rtx3090 ×4 |
+| 2 | Image-encoder encoding | **running** (10339, 6 shards) | 15 GPU-h, 22.5 frames/s measured |
+| 3 | CoT training | waiting | 40 epochs, about 11 h |
+| 4 | Image-encoder training | waiting | faster, only 16 tokens |
+| 5 | Validation-scene evaluation ×2 conditions | waiting | 500 episodes, about 42 GPU-h per condition |
+| 6 | **PCA figure** | **on hold** (§6.3) | rollouts done, encoding onward remains |
 
-`--split val`, `--max-scenes` 미사용이 5번의 조건이다. `--max-scenes`는 A단계 점검용이고
-검증 실행에서는 다양성이 요점이다.
+Item 5 runs with `--split val` and without `--max-scenes`. `--max-scenes` is for stage-A checks; in the validation run, diversity is the point.
 
-### 6.3 PCA 그림 — 설계는 확정, 실행만 보류
+### 6.3 PCA figure — design settled, execution on hold
 
-**롤아웃은 다시 만들어야 한다.** 처음에 "28궤적 / 2,304프레임, 도달 28/28"로 적었으나
-점검 결과 두 가지가 틀렸다.
+**The rollouts must be redone.** They were first recorded as "28 trajectories / 2,304 frames, 28/28 reached", but a check found two errors.
 
-1. **파일명 충돌로 3궤적이 사라졌다.** 이름을 `{물체}_{episode_id}`로 지었는데 episode_id는
-   장면마다 1부터 다시 시작한다. 매니페스트 28행 / 고유 이름 25 / npz 25개이고 실제 프레임은
-   2,304가 아니라 **2,063**이다. `toilet_9`는 매니페스트에 500스텝으로 적혀 있는데 저장된
-   배열은 27스텝이다 — 서로 다른 두 궤적이 같은 파일을 놓고 덮어썼다. 매니페스트는 28행이
-   그대로 남아 겉으로는 정상으로 보였다. **이름에 장면 키를 넣어 재실행한다.**
-2. **추종기가 최단으로 가지 않은 궤적이 있다.** `start_geodesic` 대비 실제 이동거리의 비가
-   toilet_28 0.25, sofa_32 0.38, toilet_60 0.38, sofa_6 0.42로 6/25가 0.5 미만이다. 회전은
-   이동거리에 잡히지 않으므로 회전 탓이 아니고, 추종기가 거리를 잰 인스턴스가 아닌 다른
-   관찰 지점을 향한 것으로 보인다. 그림의 색이 "near-optimal policy 하의 가치"인데 궤적이
-   near-optimal이 아니면 색이 거짓이 된다. **추종기가 실제로 겨눈 목표까지의 거리를 기록**
-   하도록 고치거나 효율 0.5 미만을 버린다.
+1. **A file-name collision lost 3 trajectories.**
+   - Names were `{object}_{episode_id}`, but episode_id restarts from 1 in every scene.
+   - The manifest has 28 rows, but there are only 25 unique names and 25 npz files, and the real frame count is **2,063**, not 2,304.
+   - `toilet_9` is listed with 500 steps, but its stored array has 27 steps: two different trajectories overwrote the same file.
+   - The manifest kept all 28 rows, so everything looked normal from outside.
+   - **Rerun with the scene key in the name.**
+2. **Some trajectories did not take the shortest path.**
+   - The ratio of `start_geodesic` to the distance actually walked is below 0.5 in 6 of 25: toilet_28 0.25, sofa_32 0.38, toilet_60 0.38, sofa_6 0.42.
+   - Turns do not count as distance walked, so turns are not the cause. The follower seems to have headed for a different viewpoint from the instance its distance was measured to.
+   - The figure's colour is "value under a near-optimal policy". If the trajectories are not near-optimal, the colour is false.
+   - Either **record the distance to the goal the follower actually aimed at**, or drop trajectories with efficiency below 0.5.
 
-재실행 비용은 2~3분이다. 논문의 "thirty episode rollouts"에 맞춰 장면 풀을 넓혀 30개를 채운다.
+A rerun costs 2–3 minutes. Widen the scene pool to fill 30, matching the paper's "thirty episode rollouts".
 
-**남은 것**: 같은 프레임을 세 번 인코딩하고 그림을 그린다. 모두 bf16 카드가 필요하고,
-지금은 1·2번이 전부 점유하고 있다.
+**What remains**: encode the same frames three times and draw the figures. All of it needs bf16-capable cards, and items 1 and 2 currently occupy all of them.
 
-| 인코딩 | 쓰임 | 비용 |
+| Encoding | Used for | Cost |
 |---|---|---|
-| CoT 프롬프트 | 그림 A 위 행 | 약 10분 |
-| `"What room is this?"` | 그림 B 위 행 + **두 그림의 방 이름 상자** | 약 10분 |
-| 이미지 인코더 | 두 그림 아래 행 | 약 2분 |
+| CoT prompt | top row of figure A | about 10 min |
+| `"What room is this?"` | top row of figure B + **the room-name boxes in both figures** | about 10 min |
+| image encoder | bottom row of both figures | about 2 min |
 
-**그림 두 장**: A는 위 행이 우리 CoT 조건(실제 쓰는 조건이 방 별로 갈리는가), B는 위 행이
-`"What room is this?"`(Figure 8과 직접 대조).
+**Two figures.**
 
-**방법**: 부록 H.1이 문장으로 정해 놓았다 — "we then perform principal component analysis
-(PCA) on the **tokenwise average of all embeddings for each observation**, thereby projecting
-the embeddings to a 2D space with maximum variance." H.2가 "we conduct a **similar** analysis
-on the Habitat data"라고 하므로 그대로 걸린다. 즉 **모든 토큰 위치의 평균**이고, 우리가 고를
-자리가 아니다. PR2L은 78토큰×2048 → 2048, 이미지 인코더는 16토큰×2176 → 2176이 된다.
-패널마다 독립적으로 2차원 PCA를 적합한다(Figure 8의 축이 패널마다 따로 붙어 있다).
+- A: the top row is our CoT condition. Does the condition we actually use separate by room?
+- B: the top row is `"What room is this?"`, for a direct comparison with Figure 8.
 
-**색 — 논문의 정의를 그대로 쓰면 그림이 뒤집힌다**
+**Method.** Appendix H.1 fixes it in words: "we then perform principal component analysis (PCA) on the **tokenwise average of all embeddings for each observation**, thereby projecting the embeddings to a 2D space with maximum variance."
 
-논문은 "value under Habitat's built-in oracle shortest path follower"로 칠하고 캡션은
-"find toilet에서 고가치 관찰이 화장실로 분류된다"고 읽는다. 즉 **고가치 = 목표 근처**여야
-한다. 그런데 부록 D.1의 보상(정지 시 +10·SPL, 이동마다 측지거리 감소분)과 부록 D.2의
-γ=0.99로 실제 롤아웃에서 할인 수익을 계산하면 반대가 나온다.
+- H.2 says "we conduct a **similar** analysis on the Habitat data", so the same applies.
+- That is, it is **the mean over every token position**, not a position for us to choose.
+- PR2L becomes 78 tokens × 2048 → 2048; the image encoder becomes 16 tokens × 2176 → 2176.
+- A separate 2-D PCA is fitted for each panel (Figure 8's axes are labelled per panel).
 
-| 색 정의 (γ=0.99) | 남은 거리와의 상관 |
+**Colour — using the paper's definition as written turns the figure upside down**
+
+The paper colours by "value under Habitat's built-in oracle shortest path follower". Its caption reads it as "in find toilet, high-value observations are classified as bathrooms". So **high value should mean near the goal**.
+
+Yet computing the discounted return on the actual rollouts gives the opposite. We used the reward of Appendix D.1 (+10·SPL at stop, plus the decrease in geodesic distance at every move) and γ=0.99 from Appendix D.2.
+
+| Colour definition (γ=0.99) | Correlation with remaining distance |
 |---|---|
-| 논문 문자 그대로 (shaping ×1) | 피어슨 **+0.685**, 스피어만 +0.786 |
+| the paper as written (shaping ×1) | Pearson **+0.685**, Spearman +0.786 |
 | shaping ×0.1 | +0.112 |
-| 종료 보상만 | +0.011 |
+| terminal reward only | +0.011 |
 
-**이 절에 원래 적어 두었던 근거가 틀렸다.** "potential-based shaping이므로 가치가 남은
-거리의 단조감소 함수"라고 썼는데, Φ = −d 인 potential-based shaping은
-`V_shaped = V_task + d`가 되어 거리에 **비례해 커진다**. shaping 보상이 조밀해서 멀리서
-출발할수록 더 많이 걷어가기 때문이다.
+**The reasoning originally written in this section was wrong.**
 
-세 번째 줄도 중요하다. shaping을 아예 빼도 상관이 0인데, **궤적 안에서는 음의 관계지만
-여러 궤적을 겹치면 상쇄되기 때문**이다 — 짧은 에피소드의 먼 상태가 긴 에피소드의 가까운
-상태보다 가치가 높다. 할인 수익은 에피소드 상대적인 양이라, 한 패널에 열 개 에피소드를
-겹쳐 놓는 이 그림에서는 의미가 무너진다. 남은 측지거리는 에피소드 간에 뜻이 같다.
+- It said "with potential-based shaping, value is a monotonically decreasing function of the remaining distance".
+- But potential-based shaping with Φ = −d gives `V_shaped = V_task + d`, which **grows with** distance.
+- The shaping reward is dense, so the farther the start, the more of it is collected.
 
-**결정(사용자)**: 같은 PCA 좌표 위에 **두 가지 색을 모두** 그린다 — (가) 남은 측지거리,
-(나) 논문 문자 그대로의 γ=0.99 할인 수익. PCA는 한 번만 적합하므로 추가 비용이 거의 없고,
-논문의 정의가 왜 서사와 어긋나는지를 그림으로 보일 수 있다.
+The third row matters too. Even with no shaping the correlation is zero.
 
-**논문과 남는 차이 하나**: Figure 8은 부록 D의 단순화 설정이라 VLM이 **InstructBLIP**이다.
-우리는 본문 실험의 Prismatic을 쓴다. 글자 그대로 재현하려면 다른 모델을 받아야 하는데, 그건
-**다른 모델을 검증하는 일**이라 목표에서 벗어난다. 데이터(최단경로 롤아웃 30개)·물체 3종·
-방법(토큰 평균 후 PCA)·상자(방 이름)는 논문과 같다.
+- **Within a trajectory the relation is negative, but overlaying several trajectories cancels it out.** The far states of a short episode have higher value than the near states of a long one.
+- Discounted return is relative to its episode, so its meaning collapses in this figure, which overlays ten episodes in one panel.
+- Remaining geodesic distance means the same thing across episodes.
 
-### 6.4 착수 전에 정해야 할 것
+**Decision (user).** Draw **both colourings** on the same PCA coordinates: (a) remaining geodesic distance, and (b) the discounted return with γ=0.99, exactly as the paper defines it. The PCA is fitted only once, so the extra cost is almost nil. The figure can then show why the paper's definition contradicts its narrative.
 
-- 3·4번 학습을 어느 카드에 올릴지. 조건이 둘뿐이라 4장을 다 쓰지 못한다
-- 5번 평가를 몇 장에 나눌지. 에피소드 단위로 완전히 분할된다
+**One difference from the paper remains.**
+
+- Figure 8 comes from Appendix D's simplified setting, so its VLM is **InstructBLIP**. We use the Prismatic model of the main-text experiment.
+- Reproducing it to the letter would mean downloading another model. That is **validating a different model**, which is outside the goal.
+- Everything else matches the paper: the data (30 shortest-path rollouts), the 3 objects, the method (PCA after token averaging) and the boxes (room names).
+
+### 6.4 To decide before starting
+
+- Which cards to put training items 3 and 4 on. With only two conditions, all 4 cards cannot be used.
+- How many cards to split evaluation item 5 over. It splits cleanly by episode.
