@@ -1,145 +1,131 @@
-# PR2L Habitat 재현 — 구현 사양
+# PR2L on Habitat — implementation specification
 
-이 문서는 **실제로 무엇이 코드에 들어갔는가**를 기록한다. "무엇을 왜 이렇게 하기로 했는가"는
-같은 폴더의 `PLAN.md`에 있다. 단계가 끝날 때마다 여기에 확정값과 실측치를 덧붙인다.
+This document records **what actually went into the code**. "What we decided to do and why" is in `PLAN.md` in the same folder. Settled values and measurements are added here as each step finishes.
 
-재현 대상은 Chen, Mees, Kumar, Levine, *Vision-Language Models Provide Promptable
-Representations for Reinforcement Learning*, [arXiv:2402.02651](https://arxiv.org/abs/2402.02651)
-의 Habitat ObjectNav 모방학습 실험(본문 Table 3)이다. 저장소 사본은
-`docs/papers/PR2L_arxiv_2402.02651.pdf`.
+The reproduction target is the Habitat ObjectNav imitation-learning experiment (main text, Table 3) of Chen, Mees, Kumar, Levine, *Vision-Language Models Provide Promptable Representations for Reinforcement Learning*, [arXiv:2402.02651](https://arxiv.org/abs/2402.02651). A copy is at `docs/papers/PR2L_arxiv_2402.02651.pdf`.
 
-각 항목은 세 가지 중 하나로 분류한다.
+> **Note (2026-12).** File names in this document refer to the modules as they were when each section was written, without folder prefixes. Since the 2026-12 cleanup they live in `pr2l/`, `analysis/`, `checks/` and `tools/`; see the README of each folder. Paths such as `topovlm_data/` and `nav_baseline/` belong to the earlier layout kept in the tag `archive/pre-cleanup-2026-12`.
 
-- **[일치]** 논문이 값을 명시했고 그대로 따랐다.
-- **[이탈]** 논문과 다르게 했다. 이유를 함께 적는다.
-- **[미명시]** 논문에 값이 없어 원 출처를 찾거나 사용자와 합의해 정했다. 근거를 함께 적는다.
+Each item is classified as one of three kinds.
+
+- **[match]** The paper states the value and we followed it.
+- **[deviation]** We did something different from the paper. The reason is given.
+- **[unstated]** The paper gives no value, so we found it in the original source or agreed it with the user. The evidence is given.
 
 ---
 
-## 0단계 — 데이터 확보와 부표본 선정
+## Step 0 — getting the data and choosing the subsample
 
-코드: `subsample.py`. CPU만 사용하며 slurm이 필요 없다.
-(파일 이름을 `select.py`로 두면 표준 라이브러리의 `select` 모듈을 가려 `huggingface_hub`
-임포트가 깨진다. 처음에 이 이름으로 만들었다가 그 오류를 만나 바꾸었다.)
+Code: `subsample.py`. CPU only; no slurm needed. (Naming the file `select.py` shadows the standard library's `select` module and breaks the `huggingface_hub` import. The file was first created under that name and renamed after hitting the error.)
 
-### 0.1 학습 데이터의 출처
+### 0.1 Source of the training data
 
-**[일치]** 논문은 사람이 직접 조작해 만든 시연을 쓴다. 부록 C.2 첫 문단이 "Habitat-Web human
-demonstration dataset of 77k trajectories (12M steps)"라고 밝힌다. 이 데이터는 PIRLNav 저자들이
-[huggingface.co/datasets/axel81/pirlnav](https://huggingface.co/datasets/axel81/pirlnav)의
-`objectnav_hm3d_hd`("HD" = human demonstrations)로 배포한다. 라이선스는 CC BY-NC 4.0이다.
+**[match]** The paper uses demonstrations made by people controlling the agent. The first paragraph of Appendix C.2 says "Habitat-Web human demonstration dataset of 77k trajectories (12M steps)". The PIRLNav authors distribute this data as `objectnav_hm3d_hd` ("HD" = human demonstrations) at [huggingface.co/datasets/axel81/pirlnav](https://huggingface.co/datasets/axel81/pirlnav). The licence is CC BY-NC 4.0.
 
-받은 위치: `/data/topovlm/habitat/sources/pirlnav_hf/objectnav_hm3d_hd/train/content/`
-(80개 장면 파일, 86.9 MB).
+Downloaded to: `/data/topovlm/habitat/sources/pirlnav_hf/objectnav_hm3d_hd/train/content/` (80 scene files, 86.9 MB).
 
-이 데이터에는 **이미지가 없다.** 시연 하나는 시작 자세와 행동 열로만 저장돼 있고, 사람이 무엇을
-보았는지는 그 행동을 시뮬레이터에서 재생해야 복원된다. Habitat의 관찰·행동·동역학이 결정적
-이라고 부록 C.1이 밝히고 있으므로, 재생 결과는 원래 화면과 정확히 같다. 그 재생이 1단계다.
+This data **contains no images**.
 
-받은 것이 논문이 쓴 데이터가 맞는지 다음과 같이 확인했다.
+- Each demonstration is stored only as a starting pose and an action sequence.
+- What the person saw is recovered only by replaying those actions in the simulator.
+- Appendix C.1 states that Habitat's observations, actions and dynamics are deterministic, so the replay reproduces the original view exactly.
+- That replay is step 1.
 
-| 항목 | 논문/원출처 | 실측 | 차이 |
+We checked that what we downloaded is the data the paper used:
+
+| Item | Paper / original source | Measured | Difference |
 |---|---|---|---|
-| 총 궤적 | 77 k (PR2L 부록 C.2) | 76,394 | 0.8 % |
-| 총 스텝 | 12 M (PR2L 부록 C.2) | 12,156,643 | 1.3 % |
-| 평균 궤적 길이 | 159 (VC-1 부록 A.3) | 159.1 | — |
-| 학습 장면 | 80 (PR2L 부록 C.1) | 80 | 일치 |
-| 목표 물체 | 6종 (PR2L 본문 4.2) | 6종 | 일치 |
+| Trajectories | 77 k (PR2L Appendix C.2) | 76,394 | 0.8 % |
+| Steps | 12 M (PR2L Appendix C.2) | 12,156,643 | 1.3 % |
+| Mean trajectory length | 159 (VC-1 Appendix A.3) | 159.1 | — |
+| Training scenes | 80 (PR2L Appendix C.1) | 80 | match |
+| Goal objects | 6 kinds (PR2L main text 4.2) | 6 kinds | match |
 
-논문이 반올림해 적은 값과 소수점 단위까지 맞는다.
+It matches the paper's rounded values down to the decimal.
 
-### 0.2 부표본 추출 규칙
+### 0.2 The subsampling rule
 
-**[일치]** 부록 C.2 항목 1의 문장을 그대로 구현했다.
+**[match]** We implemented the sentence of Appendix C.2 item 1 as written.
 
-> "we used a subset of the dataset, built by dividing the dataset by both target object and
-> scene, then sampling every tenth demo. This would ensure that our training data still
-> contained examples from every training scene + target object combination that existed."
+> "we used a subset of the dataset, built by dividing the dataset by both target object and scene, then sampling every tenth demo. This would ensure that our training data still contained examples from every training scene + target object combination that existed."
 
-묶는 단위는 장면 하나도 물체 하나도 아닌 **(장면, 목표 물체) 쌍**이고, "every tenth"는 무작위
-추출이 아니라 **고정 간격**이다. 따라서 시드가 없고 몇 번을 돌려도 같은 결과가 나온다. 그룹
-안의 순서는 장면 파일에 적힌 순서를 그대로 쓴다.
+- The grouping unit is neither the scene nor the object alone but the **(scene, goal object) pair**.
+- "Every tenth" is a **fixed stride**, not random sampling. There is no seed, and every run gives the same result.
+- Within a group, the order is the order in the scene file.
 
-조합별로 먼저 나누는 이유는 논문이 바로 다음 문장에 적어 두었다. 전체를 대상으로 그냥 10분의
-1을 뽑으면 예시가 하나도 남지 않는 조합이 생기고, 그러면 정책은 학습 때 본 적 없는 물체를 그
-건물에서 찾으라는 요구를 평가에서 받게 된다. 그래서 **"조합 누락 0"을 보고용 통계가 아니라
-통과 조건으로 두었다.** 어긋나면 선정 파일을 쓰지 않고 멈춘다.
+The paper gives the reason for splitting by combination first in the very next sentence. Taking a plain tenth of the whole set would leave some combinations with no example at all. At evaluation the policy would then be asked to find, in that building, an object it never saw there in training.
 
-### 0.3 부표본 결과
+So **"zero lost combinations" is a pass condition, not a statistic to report.** If it fails, the script stops without writing the selection file.
 
-산출물: `/data/topovlm/habitat/episode_selections/pr2l_habitat_web_hd/train_every_tenth.jsonl`
+### 0.3 Subsample result
 
-| 항목 | 논문 | 실측 | 판정 |
+Output: `/data/topovlm/habitat/episode_selections/pr2l_habitat_web_hd/train_every_tenth.jsonl`
+
+| Item | Paper | Measured | Verdict |
 |---|---|---|---|
-| 선정 궤적 | 약 7,550 | **7,824** | 3.6 % 많음 |
-| 선정 스텝 | 약 1.1 M | **1,236,438** | 12 % 많음 |
-| 장면 | 80 | 80 | 일치 |
-| 목표 물체 | 6종 | 6종 | 일치 |
-| (장면 × 물체) 조합 | 누락 0 | **403/403, 누락 0** | 통과 |
+| Selected trajectories | about 7,550 | **7,824** | 3.6 % more |
+| Selected steps | about 1.1 M | **1,236,438** | 12 % more |
+| Scenes | 80 | 80 | match |
+| Goal objects | 6 kinds | 6 kinds | match |
+| (scene × object) combinations | 0 lost | **403/403, 0 lost** | pass |
 
-목표별 궤적 수: chair 1,503 · bed 1,477 · toilet 1,418 · tv_monitor 1,375 · sofa 1,246 ·
-plant 805. 길이 0인 궤적은 원본에도 선정분에도 없다.
+Trajectories per goal: chair 1,503 · bed 1,477 · toilet 1,418 · tv_monitor 1,375 · sofa 1,246 · plant 805. There are no zero-length trajectories in either the source or the selection.
 
-**궤적 수가 274개 많은 이유는 설명된다.** 76,394 ÷ 10 = 7,639이고, 그룹마다 고정 간격 추출이
-올림으로 뽑히므로 403개 그룹에서 평균 0.5개씩 더해져 약 +185가 된다. 합이 7,824로 맞는다.
+**The 274 extra trajectories are explained.** 76,394 ÷ 10 = 7,639. A fixed stride rounds up within each group, so the 403 groups add about 0.5 each, about +185. The sum comes to 7,824.
 
-**논문의 7,550이 더 적은 이유는 알 수 없다.** 논문의 부표본 평균 길이를 역산하면
-1.1 M ÷ 7,550 = 145.7 스텝으로 전체 평균 159보다 8 % 짧은데, 고정 간격 추출은 평균 길이를
-바꾸지 않으므로(우리 부표본 평균은 158.0으로 전체와 거의 같다) 논문은 어딘가에서 긴 궤적을
-덜 담았거나 단순히 어림수를 적은 것이다. 논문이 "approximately"라고 썼고 차이가 3.6 %이므로
-**논문 문장을 그대로 구현한 7,824를 쓴다.** 억지로 7,550에 맞추려면 논문에 없는 규칙을 새로
-만들어야 해서 오히려 멀어진다.
+**Why the paper's 7,550 is smaller is unknown.**
 
-예상 RGB 용량은 1,236,438 스텝 × 900 KB = **1,061 GB**다.
+- Back-calculating, the paper's subsample has a mean length of 1.1 M ÷ 7,550 = 145.7 steps, 8 % shorter than the overall mean of 159.
+- A fixed stride does not change the mean length; ours is 158.0, almost the same as the whole.
+- So the paper either kept fewer long trajectories somewhere or simply wrote a round number.
 
-### 0.4 평가 데이터
+The paper says "approximately" and the difference is 3.6 %, so **we use the 7,824 that implements the paper's sentence as written**. Forcing 7,550 would require inventing a rule the paper does not have, which would take us further away.
 
-**[일치]** 논문은 학습에서 본 적 없는 검증 장면 20개에서 2000 에피소드로 평가한다
-(부록 C.1, 본문 Table 3). Habitat의 공식 ObjectNav HM3D **v1** 데이터셋을 받아
-`/data/topovlm/habitat/datasets/objectnav/hm3d/v1/`에 두었다(138 MB).
+Expected RGB size: 1,236,438 steps × 900 KB = **1,061 GB**.
 
-받은 검증 집합의 에피소드 수가 논문 Table 3의 물체별 표본 수와 **여섯 항목 모두 정확히**
-일치한다. 즉 논문이 평가에 쓴 바로 그 에피소드 집합이다.
+### 0.4 Evaluation data
 
-| 목표 물체 | 논문 Table 3 | 받은 v1 val |
+**[match]** The paper evaluates on 2,000 episodes in 20 validation scenes never seen in training (Appendix C.1, main text Table 3). We downloaded Habitat's official ObjectNav HM3D **v1** dataset to `/data/topovlm/habitat/datasets/objectnav/hm3d/v1/` (138 MB).
+
+The episode counts of the downloaded validation set match the per-object sample counts of the paper's Table 3 **exactly, on all six rows**. It is the very episode set the paper evaluated on.
+
+| Goal object | Paper Table 3 | Downloaded v1 val |
 |---|---|---|
-| 침대 (bed) | 433 | 433 |
-| 의자 (chair) | 428 | 428 |
-| 변기 (toilet) | 398 | 398 |
-| 소파 (sofa) | 376 | 376 |
-| 텔레비전 (tv_monitor) | 281 | 281 |
-| 화분 (plant) | 84 | 84 |
-| **전체** | **2000** | **2000** |
+| bed | 433 | 433 |
+| chair | 428 | 428 |
+| toilet | 398 | 398 |
+| sofa | 376 | 376 |
+| tv_monitor | 281 | 281 |
+| plant | 84 | 84 |
+| **All** | **2000** | **2000** |
 
-검증 장면도 20개로 같다. 저장소에 이미 있던 ObjectNav **v2**판(검증 36장면)은 쓰지 않는다.
-사람 시연이 v1 장면을 참조하고 논문의 평가 설정도 v1 기준이기 때문이다.
+The validation scenes also number 20. The ObjectNav **v2** set already in the repository (36 validation scenes) is not used, because the human demonstrations refer to v1 scenes and the paper's evaluation setting is also v1.
 
-### 0.5 시연 파일의 형식 — 1단계에 영향을 주는 세 가지
+### 0.5 Format of the demonstration files — three things that affect step 1
 
-부표본을 고른 뒤 시연 파일을 전수 조사하면서 확인한 사실이다. 셋 다 1단계 렌더링의 설계를
-바꾸므로 여기에 남긴다.
+These were found by inspecting every demonstration file after choosing the subsample. All three change the design of the step 1 renderer, so they are recorded here.
 
-**(1) 모든 에피소드가 STOP으로 시작해 STOP으로 끝난다.** 전체 STOP이 152,788개로
-76,394 × 2와 정확히 같아, 에피소드마다 둘뿐임이 확인된다. 첫 번째는 "아직 행동하지 않음"을
-뜻하는 표시이고 마지막이 실제 정지 행동이다. **첫 항목을 버리지 않으면 정책은 0스텝에서 즉시
-정지하도록 배운다.** 기존 `topovlm_data/habitat_web_render.py`의 `_drop_leading_initial_stop`이
-이미 이 처리를 하고 있고, 이 구현도 같게 한다.
+**(1) Every episode starts and ends with STOP.**
 
-**(2) 매 스텝의 자세가 기록돼 있지 않다.** `agent_state`가 채워진 스텝은 표본 5장면 기준
-29.5 %뿐이고 그마저 불규칙하다(에피소드 5,003개 중 1,573개는 첫 스텝만 채워져 있다).
+- There are 152,788 STOPs in total, exactly 76,394 × 2, confirming two per episode.
+- The first marks "no action yet"; the last is the real stop.
+- **If the first one is not dropped, the policy learns to stop at step 0.**
+- `_drop_leading_initial_stop` in the existing `topovlm_data/habitat_web_render.py` already did this, and this implementation does the same.
 
-기존 `HabitatSimReplayRenderer`는 매 스텝 기록된 자세로 에이전트를 **순간이동**시키고 그 값이
-없으면 예외를 던지므로 이 데이터에 쓸 수 없다. 그 코드는 매 스텝 전체 자세가 들어 있는 MP3D판을
-겨냥해 쓰인 것으로 보인다. 따라서 **시작 자세에서 출발해 행동을 실제로 시뮬레이터에 먹이는
-방식**으로 재생한다. Habitat의 동역학이 결정적이므로(부록 C.1) 결과는 사람이 본 것과 같다.
-`nav_baseline/env.py`의 `make_sim`·`reset_to`가 이 방식에 더 가까워 그쪽을 재사용한다.
+**(2) Poses are not recorded at every step.** Only 29.5 % of steps have `agent_state` filled in (sample of 5 scenes), and irregularly at that: 1,573 of 5,003 episodes have only the first step filled in.
 
-**(3) 시연에 시선 행동이 들어 있다. [미명시 → 사용자와 합의]**
+The existing `HabitatSimReplayRenderer` cannot be used on this data.
 
-논문은 부록 C.1에서 "pitch를 바꾸는 행동을 제거해 네 개만 남긴다"고 밝히지만, **시연에 든 시선
-행동을 어떻게 했는지는 적지 않았다.** 실제 분포는 다음과 같다.
+- It **teleports** the agent to the recorded pose at every step and raises an exception when the value is missing.
+- It seems to have been written for the MP3D release, which has full poses at every step.
 
-| 행동 | 스텝 수 | 비율 |
+So we replay by **starting from the initial pose and actually feeding the actions to the simulator**. Habitat's dynamics are deterministic (Appendix C.1), so the result is what the person saw. `make_sim` and `reset_to` in `nav_baseline/env.py` were closer to this approach and were reused.
+
+**(3) The demonstrations contain look actions. [unstated → agreed with the user]**
+
+Appendix C.1 says "the actions that change pitch are removed, leaving four", but it **does not say what was done with the look actions present in the demonstrations**. The actual distribution:
+
+| Action | Steps | Share |
 |---|---|---|
 | MOVE_FORWARD | 7,549,277 | 62.10 % |
 | TURN_RIGHT | 2,209,186 | 18.17 % |
@@ -148,311 +134,301 @@ plant 805. 길이 0인 궤적은 원본에도 선정분에도 없다.
 | LOOK_DOWN | 54,066 | 0.44 % |
 | LOOK_UP | 52,127 | 0.43 % |
 
-시선 행동이 든 에피소드는 76,394개 중 21,141개(27.7 %)다.
+21,141 of the 76,394 episodes (27.7 %) contain a look action.
 
-**결정: 해당 스텝만 제거하고 전부 수평 시점으로 렌더링한다.** 근거는 Habitat에서 시선 행동이
-카메라 각도만 바꾸고 에이전트의 위치와 방위각은 건드리지 않는다는 점이다. 따라서 그 스텝을 빼도
-**사람이 걸어간 경로는 한 치도 달라지지 않고**, 그 순간의 카메라 상하 각도만 달라진다. 학습과
-배치가 모두 수평 시점이 되어 관측 분포도 일치한다.
+**Decision: drop only those steps and render everything at a level view.**
 
-두 대안은 택하지 않았다. 재생 때만 시선을 움직이면 사람이 본 화면은 정확해지지만 정책이 배치
-때 만들 수 없는 시점의 프레임으로 학습하게 된다. 시선 행동이 든 에피소드를 통째로 버리면 27.7 %를
-잃고, 논문이 보고한 77k·7550과 맞지 않아 논문도 그 방식은 쓰지 않은 것으로 보인다.
+- In Habitat a look action changes only the camera angle; it leaves the agent's position and heading untouched.
+- So dropping those steps **does not change the path the person walked at all**; only the camera's vertical angle at those moments changes.
+- Training and deployment then both use a level view, so the observation distributions match.
 
-### 0.6 두 편집을 적용한 뒤의 최종 규모
+We rejected two alternatives.
 
-부표본 7,824 궤적에 위 두 편집을 적용한 결과다. 이 수치가 1단계 렌더링 용량과 2단계 인코딩
-비용의 기준이 된다.
+- **Move the camera only during replay.** That would reproduce exactly what the person saw, but the policy would train on frames from viewpoints it cannot produce when deployed.
+- **Drop every episode that contains a look action.** That loses 27.7 % and would not match the paper's reported 77k and 7,550, so the paper evidently did not do it either.
 
-| | 스텝 수 | 변화 |
+### 0.6 Final size after the two edits
+
+The result of applying the two edits above to the 7,824-trajectory subsample. These numbers set the size of the step 1 renders and the cost of the step 2 encoding.
+
+| | Steps | Change |
 |---|---|---|
-| 원본 | 1,236,438 | |
-| 선행 STOP 제거 후 | 1,228,614 | −7,824 (에피소드당 정확히 1개) |
-| 시선 행동 제거 후 | **1,219,318** | −9,296 |
+| Source | 1,236,438 | |
+| After dropping the leading STOP | 1,228,614 | −7,824 (exactly one per episode) |
+| After dropping look actions | **1,219,318** | −9,296 |
 
-평균 155.8 스텝, 중앙값 109, 최대 2,612. 길이 0인 궤적은 없다.
-**RGB 용량은 1,219,318 × 900 KB = 1,047 GB.**
+Mean 155.8 steps, median 109, maximum 2,612. No zero-length trajectories. **RGB size is 1,219,318 × 900 KB = 1,047 GB.**
 
-중앙값(109)이 평균(155.8)보다 훨씬 작은 것은 사람 시연의 길이 분포가 오른쪽으로 길게 끌리기
-때문이다. 목표를 빨리 찾은 에피소드가 다수이고, 집을 오래 헤맨 소수가 평균을 끌어올린다.
+The median (109) is much smaller than the mean (155.8) because the length distribution of human demonstrations has a long right tail. Most episodes find the goal quickly, and a few that wander the house for a long time pull the mean up.
 
 ---
 
-## 1단계 — 재생 렌더링
+## Step 1 — replay rendering
 
-코드: `render.py`. 검증 도구: `verify_replay.py`. slurm 스크립트는 `slurm/` 아래.
+Code: `render.py`. Check tool: `verify_replay.py`. slurm scripts are under `slurm/`.
 
-### 1.1 무엇을 만드는가
+### 1.1 What it produces
 
-시연은 이미지를 담고 있지 않다. 시작 자세와 행동 열뿐이므로, 시뮬레이터에 그 행동을 다시
-먹여 사람이 본 화면을 복원해야 한다. 부록 C.1이 "모든 관찰·행동·동역학은 결정적"이라고
-밝히므로 이 복원은 원리적으로 정확하다 — **다만 시뮬레이터를 논문과 같은 설정으로 놓았을
-때만 그렇다.** 이 절의 대부분은 그 설정을 맞추는 이야기다.
+The demonstrations contain no images. They hold only a starting pose and an action sequence, so the view the person saw must be restored by feeding those actions back into the simulator.
 
-궤적마다 세 가지를 저장한다. RGB `(T,480,640,3)` uint8, 행동 `(T,)` int64,
-자세 `(T,4)` float32 = (x, y, z, 방위각). 관찰은 **행동을 실행하기 전에** 기록한다. 정책이
-마주할 상황이 "화면을 보고 무엇을 할지 고르는" 것이기 때문이다. 따라서 프레임 수와 행동
-수가 같고, 마지막 프레임은 사람이 그것을 보고 정지를 택한 화면이다.
+- Appendix C.1 states that "all observations, actions and dynamics are deterministic", so this restoration is exact in principle.
+- **But only when the simulator is set up exactly as in the paper.** Most of this section is about matching that setup.
 
-### 1.2 시뮬레이터 설정 — 논문이 인용한 설정 파일에서 직접 읽었다
+Three things are stored per trajectory:
 
-**[일치]** 부록 C.1은 공간과 에이전트 규격이 "Habitat이 제공하는 기본값, 즉 HM3D ObjectNav
-설정 파일과 대체로 같다"고 밝히고 본문에는 회전 각도(30°)와 이미지 크기만 적는다. 나머지는
-그 설정 파일 자체에서 읽었다(habitat-lab 0.3.3,
-`benchmark/nav/objectnav/objectnav_hm3d.yaml`, 지정되지 않은 항목은
-`config/default_structured_configs.py`의 기본값).
+- RGB `(T,480,640,3)` uint8;
+- actions `(T,)` int64;
+- poses `(T,4)` float32 = (x, y, z, heading).
 
-| 항목 | 값 | 출처 |
+The observation is recorded **before the action is executed**, because the situation the policy faces is "look at the view and choose what to do". So there are as many frames as actions, and the last frame is the view on which the person chose to stop.
+
+### 1.2 Simulator settings — read directly from the configuration file the paper cites
+
+**[match]** Appendix C.1 says the space and agent specifications are "largely the defaults Habitat provides, i.e. the HM3D ObjectNav configuration file". The main text gives only the turn angle (30°) and the image size.
+
+The rest was read from that configuration file itself: habitat-lab 0.3.3, `benchmark/nav/objectnav/objectnav_hm3d.yaml`. Items it does not set take the defaults in `config/default_structured_configs.py`.
+
+| Item | Value | Source |
 |---|---|---|
-| RGB 크기 | 480 × 640 | objectnav_hm3d.yaml `height`/`width` |
-| 시야각 | 79° | objectnav_hm3d.yaml `hfov` |
-| 카메라 높이 | 0.88 m | objectnav_hm3d.yaml `rgb_sensor.position` |
-| 에이전트 높이 | 0.88 m | objectnav_hm3d.yaml `height` |
-| 에이전트 반지름 | 0.18 m | objectnav_hm3d.yaml `radius` |
-| 회전 각도 | 30° | objectnav_hm3d.yaml `turn_angle` (부록 C.1과도 일치) |
-| 전진 거리 | 0.25 m | default_structured_configs.py `forward_step_size` |
-| 벽 미끄러짐 | **끔** | objectnav_hm3d.yaml `allow_sliding: False` |
-| 성공 거리 | 0.1 m (관찰 지점까지) | objectnav.yaml `success_distance`, `distance_to: VIEW_POINTS` |
-| 에피소드 최대 길이 | 500 스텝 | objectnav_hm3d.yaml `max_episode_steps` (5단계에서 사용) |
+| RGB size | 480 × 640 | objectnav_hm3d.yaml `height`/`width` |
+| Field of view | 79° | objectnav_hm3d.yaml `hfov` |
+| Camera height | 0.88 m | objectnav_hm3d.yaml `rgb_sensor.position` |
+| Agent height | 0.88 m | objectnav_hm3d.yaml `height` |
+| Agent radius | 0.18 m | objectnav_hm3d.yaml `radius` |
+| Turn angle | 30° | objectnav_hm3d.yaml `turn_angle` (also matches Appendix C.1) |
+| Forward step | 0.25 m | default_structured_configs.py `forward_step_size` |
+| Wall sliding | **off** | objectnav_hm3d.yaml `allow_sliding: False` |
+| Success distance | 0.1 m (to a viewpoint) | objectnav.yaml `success_distance`, `distance_to: VIEW_POINTS` |
+| Maximum episode length | 500 steps | objectnav_hm3d.yaml `max_episode_steps` (used in step 5) |
 
-### 1.3 내비메시를 다시 계산해야 한다 — 재현의 성패가 갈린 지점
+### 1.3 The navmesh must be recomputed — where the reproduction succeeded or failed
 
-**HM3D가 배포하는 `.navmesh` 파일은 반지름 0.10 m, 높이 1.5 m짜리 에이전트용이다.**
-ObjectNav의 에이전트는 반지름 0.18 m, 높이 0.88 m로 더 넓고 낮다. 넓은 에이전트가 지나갈 수
-없는 틈을 좁은 에이전트는 통과하므로, 배포된 파일을 그대로 쓰면 **사람이 막혔던 자리를 재생이
-통과해 버리고 그 뒤로는 다른 길을 걷게 된다.**
+**The `.navmesh` files HM3D ships are built for an agent of radius 0.10 m and height 1.5 m.** The ObjectNav agent has radius 0.18 m and height 0.88 m, so it is wider and shorter.
 
-habitat-lab은 바로 이 때문에 설정된 에이전트가 파일이 만들어진 에이전트와 다르면 통행 가능
-면을 다시 계산한다(`sims/habitat_simulator/habitat_simulator.py`의 `default_agent_navmesh`
-블록). 그 절차를 그대로 따랐다: `NavMeshSettings.set_defaults()` 후 반지름 0.18, 높이 0.88,
-`agent_max_climb` 0.2, `agent_max_slope` 45.0, `include_static_objects` False.
+- A narrow agent passes through gaps a wide one cannot.
+- With the shipped file, **the replay passes through places where the person was blocked, and from then on walks a different path.**
 
-효과는 자세가 온전히 기록된 시연 40개로 측정했다.
+This is exactly why habitat-lab recomputes the navigable surface when the configured agent differs from the one the file was built for (the `default_agent_navmesh` block in `sims/habitat_simulator/habitat_simulator.py`). We followed that procedure exactly:
 
-| | 배포본 그대로 | 재계산 후 |
+- `NavMeshSettings.set_defaults()`;
+- then radius 0.18, height 0.88, `agent_max_climb` 0.2, `agent_max_slope` 45.0, `include_static_objects` False.
+
+The effect was measured on 40 demonstrations with complete pose records.
+
+| | Shipped file | Recomputed |
 |---|---|---|
-| 통행 가능 면적 | 80.3 m² | 65.4 m² |
-| 전진 한 걸음 정확도 (1 cm 이내) | 79.7 % | **99.7 %** |
-| 좌회전 / 우회전 | 98.8 % / 99.7 % | **100 % / 100 %** |
-| **궤적 전체 누적 오차 (중앙값)** | **0.173 m** | **0.0000 m** |
-| 궤적 전체 1 cm 이내 | 34.5 % | **99.8 %** |
+| Navigable area | 80.3 m² | 65.4 m² |
+| Single forward step accurate (within 1 cm) | 79.7 % | **99.7 %** |
+| Turn left / right | 98.8 % / 99.7 % | **100 % / 100 %** |
+| **Accumulated error over a whole trajectory (median)** | **0.173 m** | **0.0000 m** |
+| Whole trajectory within 1 cm | 34.5 % | **99.8 %** |
 
-### 1.4 재생이 맞는지 어떻게 확인했는가
+### 1.4 How we checked that the replay is right
 
-이 문제는 눈에 띄지 않는 종류다. 렌더링은 오류 없이 끝나고 파일도 정상으로 보인다. 그래서
-검사를 두 겹으로 두었다.
+This kind of problem is invisible: rendering finishes without error and the files look normal. So there are two layers of checks.
 
-**검사 1 — 기록된 자세와의 직접 비교.** 시연의 약 30 %는 매 스텝의 자세를 아직 담고 있다.
-그 자세와 재생한 자세를 견주면 재생이 맞는지 바로 알 수 있다. 이때 두 가지를 짚어야 했다.
+**Check 1 — direct comparison with the recorded poses.** About 30 % of the demonstrations still contain the pose at every step. Comparing those poses with the replayed ones shows directly whether the replay is right. Two points had to be settled here.
 
-- 기록된 `agent_state[i]`는 행동 i를 **실행한 뒤**의 상태다. 인덱스 6이 전진인데 그 위치가
-  이미 정확히 0.25 m 나가 있고 앞의 1~5가 전부 회전(움직일 수 없음)인 것이 근거다.
-- 한 걸음만 재는 검사와 궤적 전체를 재는 검사를 나눠야 한다. 앞의 것은 행동 하나가 맞는지를
-  보고, 뒤의 것은 오차가 쌓이는지를 본다. 원인 규명에는 앞의 것이, 실제 품질 판단에는 뒤의
-  것이 필요하다.
+- The recorded `agent_state[i]` is the state **after executing** action i. The evidence: index 6 is a forward step, its position is already exactly 0.25 m ahead, and actions 1–5 before it are all turns, which cannot move the agent.
+- A one-step check and a whole-trajectory check must be kept apart.
+  - The first shows whether a single action is right; it is what you need to find a cause.
+  - The second shows whether errors accumulate; it is what you need to judge the actual quality.
 
-**검사 2 — 목표 도달률.** 사람 시연은 전부 성공한 궤적이므로, 재생이 맞다면 궤적의 끝이 목표
-관찰 지점 0.1 m 안에 들어야 한다. 이것이 처음 이상을 알린 신호였다(7.5 %).
+**Check 2 — goal reach rate.** Every human demonstration is a successful trajectory. If the replay is right, each trajectory must end within 0.1 m of a goal viewpoint. This was the signal that first showed something was wrong (7.5 %).
 
-**성공 판정 자체가 맞는지도 따로 확인했다.** 시뮬레이션 없이 데이터에 기록된 사람의 마지막
-자세만으로 거리를 재니 200개 전부 0.1 m 이내였다(중앙 0.047 m, 최대 정확히 0.100 m). 목표
-관찰 지점 조회와 판정 기준이 맞고 시연도 전부 성공했음이 확인되었으므로, 틀린 것은 재생
-쪽이라고 좁힐 수 있었다.
+**We also checked separately that the success check itself is right.**
 
-### 1.5 시작 자세는 `start_position`을 쓴다
+- Without simulation, we measured the distance from the person's last recorded pose: all 200 were within 0.1 m (median 0.047 m, maximum exactly 0.100 m).
+- So the goal-viewpoint lookup and the criterion were right, and every demonstration did succeed.
+- That narrowed the fault down to the replay.
 
-에피소드가 선언한 `start_position`과 재생 기록의 첫 자세가 시연의 약 20 %에서 어긋나고, 그
-거리는 항상 정확히 0.250 m(전진 한 걸음)다. 어느 쪽이 맞는지 양쪽으로 재생해 측정했다.
+### 1.5 The starting pose comes from `start_position`
 
-| 출발점 | 궤적 전체 오차 중앙값 | 1 cm 이내 |
+In about 20 % of the demonstrations, the episode's declared `start_position` disagrees with the first pose in the replay record. The gap is always exactly 0.250 m, one forward step. We replayed from both to see which is right.
+
+| Starting point | Median whole-trajectory error | Within 1 cm |
 |---|---|---|
 | **`start_position`** | **0.0000 m** | **99.8 %** |
-| 재생 기록의 첫 자세 | 2.396 m | 14.6 % |
+| first pose in the replay record | 2.396 m | 14.6 % |
 
-**`start_position`이 맞다.** 어긋나는 시연들은 기록된 자세 쪽이 밀려 있는 것이다.
+**`start_position` is right.** In the disagreeing demonstrations, it is the recorded poses that are shifted.
 
-### 1.6 검증 결과
+### 1.6 Check results
 
-두 검사를 모두 통과한 뒤에야 전체 렌더링에 들어갔다.
+The full rendering started only after both checks passed.
 
-| | 내비메시 수정 전 | 수정 후 |
+| | Before the navmesh fix | After |
 |---|---|---|
-| 목표 관찰 지점 0.1 m 이내에서 종료 | 7.5 % (3/40) | **97.5 % (39/40)** |
-| 궤적 전체 자세 오차 (중앙값) | 0.173 m | **0.0000 m** |
-| 렌더링 속도 | 61 frames/s | **102 frames/s** |
+| Ends within 0.1 m of a goal viewpoint | 7.5 % (3/40) | **97.5 % (39/40)** |
+| Whole-trajectory pose error (median) | 0.173 m | **0.0000 m** |
+| Rendering speed | 61 frames/s | **102 frames/s** |
 
-속도가 함께 빨라진 것은 충돌 처리량이 줄었기 때문이다.
+The speed-up came along because there is less collision handling.
 
-목표 관찰 지점이 재계산된 내비메시에서도 여전히 도달 가능한지는 따로 확인했다. 사람이 실제로
-멈춘 것으로 기록된 지점에서 거리를 재면 **두 내비메시 모두 100 %가 0.1 m 이내이고 도달 불가는
-0건**이다. 통행 가능 면적이 19 % 줄어도 관찰 지점 자체는 영향을 받지 않는다.
+We separately confirmed that the goal viewpoints are still reachable on the recomputed navmesh. Measured from where the person was recorded as actually stopping, **100 % are within 0.1 m on both navmeshes, and none is unreachable**. The navigable area shrinks by 19 %, but the viewpoints themselves are unaffected.
 
-### 1.7 디버깅에서 얻은 교훈 — 서버에 코드가 갔는지 확인할 것
+### 1.7 A lesson from debugging — check that the code reached the server
 
-내비메시를 고친 뒤에도 도달률이 7.5 %로 똑같이 나와, 한때 "내비메시는 원인이 아니다"라고
-잘못 판단했다. 실제로는 `rsync --update`가 수정된 파일을 **조용히 건너뛰어** 계산 노드가 옛
-코드를 돌린 것이었다. 두 기계의 시계가 어긋나 `--update`의 "목적지가 더 최신" 판정이 잘못
-걸렸고, 작업은 정상 종료했기 때문에 겉으로는 아무 이상이 없었다.
+Even after the navmesh fix, the reach rate came out at the same 7.5 %, and for a while we wrongly concluded that "the navmesh is not the cause".
 
-따라서 이 프로젝트에서 코드를 밀 때는 `rsync -a -c`(체크섬)를 쓰고, 중요한 변경은
-`ssh <head> "grep -c <새 심볼> <원격 경로>"`로 반영을 확인한다.
+- In fact `rsync --update` had **silently skipped** the edited file, and the compute node ran the old code.
+- The two machines' clocks disagreed, so `--update`'s "the destination is newer" test misfired.
+- The job finished normally, so nothing looked wrong from outside.
 
-### 1.8 전체 렌더링 결과
+So in this project, code is pushed with `rsync -a -c` (checksums), and important changes are confirmed with `ssh <head> "grep -c <new symbol> <remote path>"`.
 
-80개 장면을 slurm 배열(장면당 한 작업, 동시 실행 8개로 제한)로 돌렸고 전부 정상 종료했다.
+### 1.8 Full rendering result
 
-| 항목 | 결과 |
+The 80 scenes ran as a slurm array (one job per scene, at most 8 at once), and all finished normally.
+
+| Item | Result |
 |---|---|
-| 장면 | 80 (전부) |
-| 시연 | 7,824 (선정분 전부, 누락 0) |
-| 프레임 | **1,219,318** (사전 계산치와 일치) |
-| **목표 도달률** | **98.9 %** (7,739/7,824) |
+| Scenes | 80 (all) |
+| Demonstrations | 7,824 (the whole selection, 0 missing) |
+| Frames | **1,219,318** (matches the precomputed count) |
+| **Goal reach rate** | **98.9 %** (7,739/7,824) |
 | RGB | 1.1 TB |
-| 행동 / 자세 | 33 MB / 38 MB |
-| 궤적 길이 | 평균 155.8, 중앙 109, 최대 2,612 스텝 |
+| Actions / poses | 33 MB / 38 MB |
+| Trajectory length | mean 155.8, median 109, max 2,612 steps |
 
-산출물은 `/data/topovlm/habitat/{rgb,actions,pose}/pr2l_habitat_web_hd/train/` 이고,
-장면별 매니페스트를 합친 것이
-`episodes/pr2l_habitat_web_hd/train/manifest.jsonl` (7,824줄)이다.
+Outputs are in `/data/topovlm/habitat/{rgb,actions,pose}/pr2l_habitat_web_hd/train/`. The per-scene manifests are joined in `episodes/pr2l_habitat_web_hd/train/manifest.jsonl` (7,824 lines).
 
-**미도달 85개(1.1 %)** 는 물체별로 고르게 퍼져 있고(bed 1.8 % ~ toilet 0.6 %), 종료 지점이
-목표에서 중앙 2.70 m, 최대 14.5 m 떨어져 있으며 도달 불가는 0건이다. 재생이 정확하다는 것이
-따로 검증되었으므로 이들은 **원본 시연 자체가 목표에 닿지 못한 경우**로 본다.
+**The 85 that did not reach the goal (1.1 %):**
 
-### 1.9 목표 관찰 지점까지의 거리 계산
+- they are spread evenly over the objects (bed 1.8 % to toilet 0.6 %);
+- their end points are a median 2.70 m and at most 14.5 m from the goal;
+- none is unreachable.
 
-`goals_by_category`는 장면·물체 조합마다 수백 개의 관찰 지점을 담는다. Habitat의
-`MultiGoalShortestPath`는 그 전부에 대한 최단 경로를 한 번의 질의로 구한다. 직선거리로
-후보를 추리는 방식은 쓰지 않았다 — 벽 너머로 가장 가까워 보이는 지점이 걸어서는 가장 먼
-지점일 수 있기 때문이다.
+The replay was separately shown to be accurate, so we take these to be **cases where the original demonstration itself did not reach the goal**.
+
+### 1.9 Computing the distance to the goal viewpoints
+
+`goals_by_category` holds hundreds of viewpoints for each scene and object combination. Habitat's `MultiGoalShortestPath` finds the shortest path to all of them in one query.
+
+We did not shortlist candidates by straight-line distance. The point that looks closest through a wall can be the farthest on foot.
 
 ---
 
-## 2단계 — VLM 인코딩
+## Step 2 — VLM encoding
 
-코드: `vlm_features.py`(표현 추출), `pca.py`(차원 축소), `encode.py`(check / fit / encode).
+Code: `vlm_features.py` (representation read-out), `pca.py` (dimension reduction), `encode.py` (check / fit / encode).
 
-### 2.1 토큰 열의 실제 구성
+### 2.1 The actual token sequence
 
-**[일치]** Prismatic은 이미지의 패치 임베딩을 여는 토큰 바로 뒤에 끼워 넣으므로, 언어 모델이
-읽는 열은 다음과 같다. 실측으로 확인한 개수를 함께 적는다.
+**[match]** Prismatic inserts the image's patch embeddings right after the opening token, so the sequence the language model reads is as follows, with the counts confirmed by measurement:
 
 ```
-[BOS]  [시각 토큰 256개]  [질문 토큰 21개]  →  [생성 토큰 32~48개]
+[BOS]  [256 visual tokens]  [21 question tokens]  →  [32–48 generated tokens]
 ```
 
-풀링 뒤 정책이 받는 것은 시각 16 + 질문 21 + 생성 43 = **80개**(한 표본 기준)다.
+After pooling, the policy receives visual 16 + question 21 + generated 43 = **80** (for one sample).
 
-### 2.2 추출 위치 검증 — 통과
+### 2.2 Checking the read-out positions — passed
 
-시각 토큰이 목표 물체를 모른다는 것은 이 배치에서 **반드시 성립해야 하는 성질**이다. 언어
-모델은 인과 마스킹이라 각 위치가 자기보다 앞만 볼 수 있고 이미지가 질문 앞에 있으므로,
-목표를 바꿔도 시각 위치의 값은 달라질 수 없다. 이를 검사로 만들어 두었다(`encode.py check`).
+That the visual tokens do not know the goal object is a property that **must hold** in this layout.
 
-같은 프레임을 `tv_monitor`와 `toilet`으로 인코딩한 결과:
+- The language model uses causal masking, so each position sees only what comes before it.
+- The image comes before the question.
+- So changing the goal cannot change the values at the visual positions.
 
-| 검사 | 결과 |
+This was made into a check (`encode.py check`). The result of encoding the same frame with `tv_monitor` and with `toilet`:
+
+| Check | Result |
 |---|---|
-| 시각 토큰 16개가 비트 단위로 동일한가 | **OK** |
-| 질문 토큰이 달라지는가 | **OK** |
+| Are the 16 visual tokens bit-for-bit identical? | **OK** |
+| Do the question tokens differ? | **OK** |
 
-생성된 답도 논문 Table 4와 같은 성격이 나왔다. 방의 종류를 판정하고 그 방과 목표 물체의
-상식적 관계를 근거로 답한다.
+The generated answers had the same character as the paper's Table 4. They judge the room type and answer from the common-sense relation between that room and the goal object.
 
-> 목표 TV: "Yes, a tv_monitor would be found here **because it is a living room**. It is common
-> for living rooms to have televisions. The presence of a **fireplace and couch** also…"
+> Goal TV: "Yes, a tv_monitor would be found here **because it is a living room**. It is common for living rooms to have televisions. The presence of a **fireplace and couch** also…"
 >
-> 목표 변기: "No, a toilet would not be found here **because it is a living room**. Toilets are
-> typically found in **bathrooms**…"
+> Goal toilet: "No, a toilet would not be found here **because it is a living room**. Toilets are typically found in **bathrooms**…"
 
-### 2.3 직접 디코딩 루프를 쓴 이유
+### 2.3 Why we wrote our own decoding loop
 
-**[이탈 아님 — 같은 계산의 다른 구현]** 라이브러리의 생성 함수를 쓰지 않았다.
-`PrismaticVLM.generate`는 문자열만 돌려주고 내부 표현을 버리며, `generate_batch`는 이름과
-달리 한 장씩 도는 반복문이다(소스 주석에도 "for now, only support batch size of 1"). 실측으로
-배치 1은 0.86 frames/s, 배치 8은 3.47 frames/s로 **4배** 차이가 났다. 1,219,318 프레임 기준
-392 GPU-시간과 98 GPU-시간의 차이다.
+**[not a deviation — a different implementation of the same computation]** We did not use the library's generation functions.
 
-또한 논문이 요구하는 **프레임마다 고정된 시드**는 배치 전체에 전역 난수를 쓰는 방식으로는
-지킬 수 없다. 옆에 어떤 프레임이 함께 묶였느냐에 따라 답이 달라지기 때문이다. 직접 루프에서
-항목마다 별도 생성기를 두어, 배치 크기를 바꾸거나 작업을 나눠 돌려도 같은 프레임은 같은 답을
-낸다. 시드는 `blake2b(episode_id:frame_index)`로 만든다 — 파이썬 기본 해시는 프로세스마다
-소금이 달라 재현이 되지 않는다.
+- `PrismaticVLM.generate` returns only a string and throws away the internal representations.
+- `generate_batch`, despite its name, loops one image at a time (the source comment says "for now, only support batch size of 1").
+- Measured: batch 1 runs at 0.86 frames/s and batch 8 at 3.47 frames/s, **4×** faster. For 1,219,318 frames that is 392 GPU-hours against 98.
 
-**패딩은 아예 없다.** 한 궤적의 모든 프레임은 목표가 같아 질문 문장이 완전히 동일하므로,
-궤적 안에서 배치를 묶으면 길이가 저절로 맞는다.
+The paper also requires **a fixed seed per frame**, which cannot be kept with one global random state for the whole batch. The answer would depend on which frames happen to be batched alongside.
 
-### 2.4 메모리 — 배치 크기의 한계는 모델이 아니라 구현이 정했다
+- The loop gives each item its own generator, so the same frame gives the same answer whatever the batch size or however the work is split.
+- The seed is built as `blake2b(episode_id:frame_index)`. Python's built-in hash is salted differently in every process, so it is not reproducible.
 
-배치 16에서 CUDA 메모리 부족이 났고, 원인이 둘이었다.
+**There is no padding at all.** Every frame of a trajectory has the same goal, so the question text is identical. Batching within a trajectory therefore makes the lengths match automatically.
 
-**사전 채움 출력을 붙들고 있었다.** 라이브러리에 층을 골라 달라고 요청할 방법이 없어
-`output_hidden_states=True`가 **33개 층 전부**를 만들고, 접두부 277개 위치 **전부**에 logits까지
-만든다. 필요한 것은 층 2개와 마지막 위치 하나뿐인데 `output` 이름이 살아 있는 동안 전부
-메모리에 남았다. 필요한 값을 꺼낸 직후 해제하도록 했다.
+### 2.4 Memory — the batch-size limit was set by the implementation, not the model
 
-**할당자가 파편화됐다.** 실패 시점에 22.66 GiB 사용 중 **5.88 GiB가 예약됐지만 쓰이지 않는**
-상태였다. 생성 길이가 32~48로 들쭉날쭉해 크기가 제각각인 블록이 쌓인 탓이며,
-`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`로 완화했다.
+Batch 16 ran out of CUDA memory, for two reasons.
 
-### 2.5 확정된 설정
+**The prefill output was being held.**
 
-| 항목 | 값 | 근거 |
+- The library has no way to ask for particular layers, so `output_hidden_states=True` builds **all 33 layers**, plus logits at **all 277** prefix positions.
+- Only 2 layers and the last position are needed, but everything stayed in memory while the name `output` was alive.
+- It is now released right after the needed values are taken.
+
+**The allocator fragmented.**
+
+- At the failure, 22.66 GiB were in use, of which **5.88 GiB were reserved but unused**.
+- Generation lengths vary between 32 and 48, so blocks of assorted sizes pile up.
+- `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` alleviated this.
+
+### 2.5 Settled configuration
+
+| Item | Value | Evidence |
 |---|---|---|
-| 모델 | `prism-dinosiglip-224px+7b` | **[미명시 → 선택]** — 2026-09-14 정정. 논문은 "Dino+SigLIP, Llama2-7B-pure, 224px"만 적었고 맞는 체크포인트가 둘이다. 논문 Table 4 답 형식은 이 체크포인트와 맞고 controlled와는 맞지 않는다(C.9) |
-| 온도 / 생성 길이 | 0.4 / 최소 32, 최대 48 | 논문 |
-| 층 | 마지막 2개 | 논문 |
-| 시각 풀링 | 추출 후 4×4 → 16 | 논문 |
-| PCA | 4096 → 1024, **공유 기저 하나** | 논문 (§2.6) |
-| 결합 | 층별 축소 후 stack → 2048 | 논문 |
-| 질문 형식 | `In: {질문}\nOut: ` | Prismatic 학습 형식 [미명시] |
-| 시드 | 프레임마다 고정 | [미명시 → 합의] |
-| 저장 dtype | **float16** | [미명시 → 합의] |
+| Model | `prism-dinosiglip-224px+7b` | **[unstated → chosen]** — corrected 2026-09-14. The paper says only "Dino+SigLIP, Llama2-7B-pure, 224px", and two checkpoints fit. The answer format in the paper's Table 4 matches this checkpoint and not the controlled one (C.9) |
+| Temperature / generation length | 0.4 / min 32, max 48 | paper |
+| Layers | last 2 | paper |
+| Visual pooling | 4×4 after read-out → 16 | paper |
+| PCA | 4096 → 1024, **one shared basis** | paper (§2.6) |
+| Combining | reduce per layer, then stack → 2048 | paper |
+| Prompt format | `In: {question}\nOut: ` | Prismatic's training format [unstated] |
+| Seed | fixed per frame | [unstated → agreed] |
+| Stored dtype | **float16** | [unstated → agreed] |
 
-### 2.6 PCA 기저를 하나로 둔 근거
+### 2.6 Why there is one PCA basis
 
-부록 C.2 항목 2는 "모든 토큰의 주성분 벡터를 구해(compute all resulting tokens' principle
-component vectors) 그 벡터로 모든 토큰을 4096에서 1024로 줄인다"고 적는다. 단수 집합을
-가리키는 표현이고, **이 항목에는 "층"이라는 말이 아예 없다** — 두 층을 쓴다는 사실은 다음
-항목에서야 처음 나온다. 즉 저자는 이 단계에서 추출된 것을 하나의 토큰 덩어리로 다루고 있다.
-구현상으로도 `[층 2, 토큰 n, 4096]`을 `reshape(2n, 4096)` 후 한 번 적합하는 것이 가장 짧다.
-항목의 첫 마디가 "To reduce the size of"인 것처럼 표현 설계가 아니라 용량 처리로 서술된다는
-점도 단순한 구현 쪽을 가리킨다.
+Appendix C.2 item 2 says to "compute all resulting tokens' principle component vectors" and reduce every token from 4096 to 1024 with those vectors. Several things point to a single shared basis.
 
-다만 두 층이 대칭이 아니라는 사실은 확인해 둘 필요가 있다. HuggingFace의 Llama는 마지막
-hidden state를 **최종 RMSNorm을 통과시킨 뒤** 담고(`modeling_llama.py`의 `self.norm` 직후),
-그 앞 층은 정규화 전의 잔차 흐름이다. 크기가 크게 다르면 주성분이 큰 쪽에 쏠려 작은 쪽의
-정보를 버리게 되고, 그러면 두 층을 쓴 의미가 사라진다. 그래서 적합 단계에서 **층별 기저도
-함께 구해 층별 보존율을 기록**한다. 추가 인코딩 없이 같은 표본에서 나오므로 비용이 없다.
+- The phrase refers to a single set.
+- **The item never mentions layers at all**; the use of two layers first appears in the next item. So at this step the authors treat what was read out as one pool of tokens.
+- In code, the shortest implementation is to `reshape(2n, 4096)` the `[2 layers, n tokens, 4096]` array and fit once.
+- The item opens with "To reduce the size of", describing a storage measure rather than a representation design, which also points to the simple implementation.
 
-**재현이 목적이므로, 층별 기저가 더 잘 보존하더라도 공유 기저를 쓴다.** 여기서 바꾸면 나중에
-성공률이 논문과 달라졌을 때 표현 탓인지 PCA를 바꾼 탓인지 가릴 수 없게 된다. 격차가 심하면
-보고하고 판단을 받되, 그것은 재현이 끝난 뒤의 추가 실험으로 다룬다.
+Still, it had to be confirmed that the two layers are not symmetric.
 
-### 2.7 실행 중 겪은 환경 문제 세 가지
+- HuggingFace's Llama stores its last hidden state **after the final RMSNorm** (right after `self.norm` in `modeling_llama.py`). The layer before it is the residual stream before normalisation.
+- If their scales differ a lot, the principal components lean toward the larger one and discard the smaller one's information. Using two layers would then be pointless.
+- So the fit step **also computes per-layer bases and records how much each layer keeps**. They come from the same sample with no extra encoding, so this costs nothing.
 
-코드와 무관하게 세 번 실패했고, 셋 다 **오류를 즉시 내지 않아** 진단이 늦었다. 같은 함정을
-다시 밟지 않도록 남긴다.
+**Because the aim is reproduction, we use the shared basis even if per-layer bases keep more.** Changing it here would make it impossible to tell, later, whether a success rate that differs from the paper comes from the representation or from the changed PCA. If the gap is large, we report it and ask for a decision, but as an extra experiment after the reproduction.
 
-1. **`bml-compute07`(titanrtx)이 `/data`에 쓰지 못했다.** 작업은 RUNNING으로 보였지만 로그
-   파일이 아예 생성되지 않았다. `echo` 세 줄짜리 작업도 마찬가지였고, 같은 코드가
-   compute01/02/04에서는 정상이었다. 노드는 `comp`(COMPLETING)에 물려 있었다. → 처음 쓰는
-   노드에는 먼저 진단 작업을 보내고, 진단 로그는 `/data`가 아닌 곳에 쓴다.
-2. **`rsync`를 상대 경로로 실행해 수정이 서버에 반영되지 않았다.** 셸의 작업 디렉터리가 이전
-   `cd`의 잔재로 남아 엉뚱한 디렉터리를 동기화했다. → 절대 경로로 밀고, 반영 여부를
-   `grep`으로 확인한다.
-3. **`HF_TOKEN`을 빠뜨렸다.** `prismatic.load()`는 VLM 체크포인트를 얹기 전에 **gated**
-   `meta-llama/Llama-2-7b-hf`에서 Llama-2 설정을 받아 빈 껍데기를 만드는데, 인증이 없으면
-   시각 백본 두 개를 다 올린 **4분 뒤에** 401로 죽는다. → VLM을 올리는 스크립트는 `HF_HOME`과
-   `HF_TOKEN`을 함께 내보낸다.
+### 2.7 Three environment problems hit while running
+
+Three runs failed for reasons unrelated to the code. None **raised an error at once**, so diagnosis was slow. They are recorded so the same traps are not hit again.
+
+1. **`bml-compute07` (titanrtx) could not write to `/data`.**
+   - The job showed RUNNING, but no log file was ever created. A three-line `echo` job did the same, while the same code ran normally on compute01/02/04.
+   - The node was stuck in `comp` (COMPLETING).
+   - → Send a diagnostic job to any node used for the first time, and write diagnostic logs somewhere other than `/data`.
+2. **`rsync` was run with a relative path, so the edit never reached the server.**
+   - The shell's working directory was left over from an earlier `cd`, and the wrong directory was synced.
+   - → Push with absolute paths and confirm with `grep`.
+3. **`HF_TOKEN` was missing.**
+   - Before loading the VLM checkpoint, `prismatic.load()` builds an empty Llama-2 shell from a configuration it fetches from the **gated** `meta-llama/Llama-2-7b-hf`.
+   - Without authentication it dies with a 401 **four minutes in**, after both vision backbones are already loaded.
+   - → Scripts that load the VLM export both `HF_HOME` and `HF_TOKEN`.
 
 ---
 
-## 3단계 — 정책
+## Step 3 — the policy
 
-### 3.1 부록 I Listing 1을 다시 읽고 고친 것 — 어텐션 헤드 수
+### 3.1 Corrected after rereading Listing 1 in Appendix I — the number of attention heads
 
-논문 부록 I가 정책의 예시 코드를 싣는다.
+Appendix I of the paper prints example code for the policy.
 
 ```python
 class Policy(torch.nn.Module):
@@ -467,54 +443,48 @@ class Policy(torch.nn.Module):
         self.cls = torch.nn.Embedding(1, 1024)
 ```
 
-`torch.nn.Transformer`의 두 번째 위치 인자는 `nhead`다. 즉 **헤드는 1개**다. PLAN.md는 한때
-이 항목을 "논문 미명시"로 분류하고 8을 골랐는데, 논문이 명시하고 있었다. `NUM_HEADS = 1`로
-고쳤다.
+The second positional argument of `torch.nn.Transformer` is `nhead`, so **there is one head**. PLAN.md once classified this item as "not stated in the paper" and chose 8, but the paper does state it. It was corrected to `NUM_HEADS = 1`.
 
-헤드 수는 `nn.Transformer`의 크기를 바꾸지 않는다. 어느 쪽이든 입력 투영은 1024×3072이고,
-`policy.py`를 직접 돌려 확인한 총 파라미터는 **1이든 8이든 78,717,476개**로 같다. 달라지는
-것은 CLS 질의가 프레임의 토큰들을 볼 때 1024차원을 한 번에 보느냐, 128차원씩 여덟 갈래로
-나눠 보느냐뿐이다. `num_heads=8`은 인자로 남겨 두었고, 재현이 끝난 뒤의 실험 대상이다 —
-헤드가 여럿이면 하나는 시각 토큰에, 다른 하나는 생성된 문장에 붙을 수 있어 유리할 여지가
-있다. 나침반 인코딩(`heading_encoding`)과 같은 처리다.
+The head count does not change the size of `nn.Transformer`.
 
-Listing 1의 나머지는 우리 구현과 일치한다.
+- The input projection is 1024×3072 either way.
+- Running `policy.py` directly gives **78,717,476 parameters with 1 head or with 8**.
+- What changes is only how the CLS query looks at the frame's tokens: all 1024 dimensions at once, or split into eight 128-dimensional heads.
 
-| Listing 1 | 우리 | |
+`num_heads=8` remains as an argument, to be tried after the reproduction. With several heads, one could attend to the visual tokens and another to the generated sentence, which might help. This is handled the same way as the compass encoding (`heading_encoding`).
+
+The rest of Listing 1 matches our implementation.
+
+| Listing 1 | Ours | |
 |---|---|---|
-| d_model 1024 | 1024 | 일치 |
-| num_encoder_layers 1 / num_decoder_layers 1 | 1 / 1 | 일치 |
-| dim_feedforward 1024 | 1024 | 일치 |
-| dropout (인자 없음 → PyTorch 기본 0.1) | 0.1 | 일치 |
-| activation (인자 없음 → PyTorch 기본 ReLU) | ReLU | 일치 |
-| batch_first True | True | 일치 |
-| `src_key_padding_mask` + `memory_key_padding_mask` | 동일 | 일치 |
-| nhead 1 | **8 → 1로 정정** | |
+| d_model 1024 | 1024 | match |
+| num_encoder_layers 1 / num_decoder_layers 1 | 1 / 1 | match |
+| dim_feedforward 1024 | 1024 | match |
+| dropout (not passed → PyTorch default 0.1) | 0.1 | match |
+| activation (not passed → PyTorch default ReLU) | ReLU | match |
+| batch_first True | True | match |
+| `src_key_padding_mask` + `memory_key_padding_mask` | same | match |
+| nhead 1 | **corrected from 8 to 1** | |
 
-Listing 1은 축약본이다 — LSTM도 비시각 관찰도 없고 `tf_embed_dim` 기본값이 PCA 이전
-값(4096)이다. 그래도 논문이 헤드 수에 대해 남긴 유일한 구체적 값이므로 이것을 따른다.
+Listing 1 is abridged: it has no LSTM and no non-visual observations, and its `tf_embed_dim` default is the pre-PCA value (4096). Still, it is the only concrete value the paper gives for the head count, so we follow it.
 
-### 3.2 대조군의 입력 폭은 조건마다 다르다 — 그것이 Listing 1의 `tf_embed_dim`이다
+### 3.2 The control's input width differs by condition — that is what `tf_embed_dim` in Listing 1 is for
 
-Listing 1이 입력 폭을 생성자 인자로 둔 이유가 여기서 드러난다. 부록 C.2 일반 5의 "정책
-구조를 동일하게 유지한다"는 표현 폭까지 같게 만들라는 뜻이 아니라, **폭을 1024로 낮추는
-투영 이후가 전부 같아야 한다**는 뜻이다.
+This is why Listing 1 makes the input width a constructor argument. "The policy architecture is kept the same" in Appendix C.2 general 5 does not mean the representation width must be the same. It means **everything after the projection down to 1024 must be the same**.
 
-| 조건 | 표현 | 폭 | PCA | 층 stack | 4×4 풀링 |
+| Condition | Representation | Width | PCA | Layer stack | 4×4 pooling |
 |---|---|---|---|---|---|
-| PR2L + CoT | LLM 마지막 2층, 전 위치 | 2048 | 4096→1024 | 함 | 함 |
-| PR2L CoT 없음 | 같음, 생성 없음 | 2048 | 4096→1024 | 함 | 함 |
-| VLM 이미지 인코더 | 시각 백본 패치만 | **2176** | **안 함** | **안 함** | 함 |
+| PR2L + CoT | LLM last 2 layers, every position | 2048 | 4096→1024 | yes | yes |
+| PR2L without CoT | same, no generation | 2048 | 4096→1024 | yes | yes |
+| VLM image encoder | vision-backbone patches only | **2176** | **no** | **no** | yes |
 
-세 문장이 각각을 정한다.
+Three sentences settle each column.
 
-1. **PCA는 PR2L 전용이다.** 부록 C.2가 "general" 항목과 "For PR2L-specific design choices"로
-   나뉘는데 PCA는 후자의 항목 2이고, 문장도 `"To reduce the size of VLM representations for
-   PR2L"`로 시작한다.
-2. **4×4 풀링은 적용한다.** 일반 항목 5는 "for policies that receive visual observations as a
-   sequence of tokens"에 걸린다. 괄호 안 예시가 `PR2L, VC-1 with patch embeddings`뿐이지만
-   규칙 자체는 조건이 아니라 형태로 걸려 있고, 이미지 인코더 조건은 256개 패치 토큰 열이다.
-3. **폭 2176은 모델에서 확인했다.** `prismatic/models/backbones/vision/dinosiglip_vit.py`:
+1. **PCA is PR2L-only.** Appendix C.2 is split into "general" items and "For PR2L-specific design choices". PCA is item 2 of the latter, and its sentence begins `"To reduce the size of VLM representations for PR2L"`.
+2. **4×4 pooling is applied.**
+   - General item 5 applies "for policies that receive visual observations as a sequence of tokens".
+   - The examples in its parentheses are only `PR2L, VC-1 with patch embeddings`. But the rule itself is keyed to the form of the input, not to a condition, and the image-encoder condition is a sequence of 256 patch tokens.
+3. **The width 2176 was confirmed in the model.** `prismatic/models/backbones/vision/dinosiglip_vit.py`:
 
    ```python
    "dinosiglip-vit-so-224px": {"dino": "vit_large_patch14_reg4_dinov2.lvd142m",
@@ -522,99 +492,100 @@ Listing 1이 입력 폭을 생성자 인자로 둔 이유가 여기서 드러난
    def embed_dim(self): return self.dino_featurizer.embed_dim + self.siglip_featurizer.embed_dim
    ```
 
-   ViT-L 1024 + SO400M 1152 = 2176, 패치 256개(16×16).
+   ViT-L 1024 + SO400M 1152 = 2176, with 256 patches (16×16).
 
-층 stack을 하지 않는 이유는 층이 하나뿐이기 때문이다. 시각 백본에는 "마지막 두 층"이라는
-개념이 PR2L에서와 같은 의미로 존재하지 않는다(부록 C.2 PR2L 항목 3은 LLM 층을 가리킨다).
+There is no layer stack because there is only one layer. In the vision backbone, "the last two layers" has no meaning equivalent to PR2L's (Appendix C.2 PR2L item 3 refers to LLM layers).
 
-### 3.3 논문이 통제하지 않은 교란 하나 — 결과에 함께 적는다
+### 3.3 One confound the paper did not control — reported alongside the results
 
-부록 D가 이렇게 적는다.
+Appendix D says:
 
-> We empirically note that **longer visual embedding sequences tend to perform better in
-> Habitat.** To control for this, we opt to use InstructBLIP's Q-Former unprompted embeddings
-> instead of the ViT embeddings directly
+> We empirically note that **longer visual embedding sequences tend to perform better in Habitat.** To control for this, we opt to use InstructBLIP's Q-Former unprompted embeddings instead of the ViT embeddings directly
 
-즉 논문은 열 길이가 성능에 영향을 준다는 것을 알고 있었고, 단순화 설정(부록 D)에서는 길이를
-맞춰 통제했다. 그러나 **본문 Table 3에서는 맞추지 않았다** — 이미지 인코더 조건은 16토큰,
-PR2L(CoT)은 약 70~85토큰이다. 그러므로 41.9 % 대 11.6 %에는 "프롬프팅으로 표현이 좋아진
-효과"와 "정책이 볼 토큰이 5배 많은 효과"가 섞여 있다.
+So the paper knew that sequence length affects performance, and controlled for it by equalising lengths in the simplified setting (Appendix D).
 
-우리는 논문대로 재현하되, 이 점을 결과 보고에 남긴다. 참고로 **41.9 % 대 27.8 %**(CoT 유무)는
-양쪽 다 질문 토큰을 받으므로 이 교란에서 비교적 자유롭고, 논문의 핵심 주장을 더 깨끗하게
-뒷받침한다.
+- **It did not equalise them in the main text's Table 3**: the image-encoder condition has 16 tokens, PR2L (CoT) about 70–85.
+- So 41.9 % vs 11.6 % mixes two effects: "prompting improves the representation" and "the policy sees five times as many tokens".
+
+We reproduce the paper as is, but record this point in the result report.
+
+**41.9 % vs 27.8 %** (with and without CoT) is relatively free of this confound, since both sides receive question tokens. It supports the paper's core claim more cleanly.
 
 ---
 
-## 4단계 — 학습
+## Step 4 — training
 
-### 4.1 overfit 관문이 잡은 것 — 전부 패딩인 프레임이 NaN을 만든다
+### 4.1 What the overfit gate caught — all-padding frames produce NaN
 
-첫 실행(작업 10232)은 **epoch 1부터 손실이 `nan`**이었고, 정책은 모든 스텝에 STOP을 냈다.
-
-```
-epoch   1 | loss nan | 정확도  28.5% | 정지  60.0% 전진 41.2% 좌회전 0.0% 우회전  5.3%
-epoch   2 | loss nan | 정확도   0.8% | 정지 100.0% 전진  0.0% 좌회전 0.0% 우회전  0.0%
-```
-
-**원인.** 길이가 다른 궤적을 한 배치에 담으면 짧은 쪽은 끝을 지나 채워진다. 그렇게 채워진
-자리는 85개 토큰 위치가 **전부** 패딩이라, CLS 질의가 어텐션을 걸 때 softmax의 모든 항이
-금지된다. 그 결과는 0이 아니라 **NaN**이다. 실측: 배치 (3, 293, 85, 2048)에서 879칸 중
-**121칸**이 전부 패딩이었고, 저장된 임베딩 자체에는 비정상 값이 하나도 없었다.
-
-**왜 손실에서 걸러지지 않았나.** `weighted_loss`가 `losses * weights * valid`로 무효 스텝을
-지우고 있었는데, **NaN에 0을 곱해도 NaN**이다. 곱셈은 NaN을 막지 못한다. 그래서 합계가
-NaN이 되고, 기울기가 NaN이 되고, 가중치가 NaN이 되고, 전부 NaN인 logit에 `argmax`를 하면
-인덱스 0 — 즉 STOP — 이 나온다. epoch 1의 28.5 %(거의 무작위)가 epoch 2에 0.8 %(전부
-STOP)로 무너진 순서가 정확히 이것이다.
-
-**수정 두 곳.** 하나는 원인을, 하나는 전파를 막는다.
-
-1. `policy.FrameSummary.forward` — 전부 패딩인 행은 한 자리를 열어 둔다. 그 행이 내놓는
-   요약은 무의미하지만 유한하고, 하류가 이미 `valid`로 버린다.
-2. `train.weighted_loss` — 곱하는 대신 `torch.where`로 **골라낸다.** 곱셈은 NaN을 통과시키고
-   선택은 통과시키지 않는다.
-
-두 번째만 해도 손실은 살아나지만, 첫 번째가 없으면 NaN이 LSTM으로 들어간다. 둘 다 필요하다.
-
-**수정 확인** (같은 배치, 전부 패딩 121칸 그대로): logits 전부 유한, 손실 2.8923,
-**비정상 기울기 0개**. 손실값도 타당하다 — 4지선다 무작위가 ln 4 = 1.386이고 inflection
-가중이 평균 2배쯤이므로 그 곱 근처다.
-
-### 4.2 overfit 통과 — 그리고 inflection 가중이 눈에 보인다
+The first run (job 10232) had **loss `nan` from epoch 1**, and the policy issued STOP at every step.
 
 ```
-epoch   1 | 정확도 61.6% | 정지   0.0% 전진 91.7% 좌회전  4.3% 우회전  3.1%
-epoch  10 | 정확도 64.5% | 정지  75.0% 전진 82.2% 좌회전 27.7% 우회전 31.0%
-epoch  50 | 정확도 92.9% | 정지  90.0% 전진 93.3% 좌회전 91.3% 우회전 93.1%
-epoch 200 | 정확도 99.4% | 정지 100.0% 전진 99.8% 좌회전 98.5% 우회전 98.7%
+epoch   1 | loss nan | accuracy  28.5% | stop  60.0% forward 41.2% left 0.0% right  5.3%
+epoch   2 | loss nan | accuracy   0.8% | stop 100.0% forward  0.0% left 0.0% right  0.0%
 ```
 
-epoch 1이 부록 C.2 일반 6이 막으려는 바로 그 정책이다 — **전진만 하고 정지도 회전도 하지
-않는다.** 시연의 3분의 2가 전진이므로 그것만 맞히는 것이 초반에는 이득이기 때문이다.
-epoch 10에서 회전이 27~31 %로 올라오는 것이 inflection 가중과 정지·회전 1.5배가 실제로
-작동한 증거이고, 그 뒤 네 행동이 함께 수렴한다.
+**Cause.** When trajectories of different lengths share a batch, the shorter ones are padded past their end.
 
-**이 곡선은 전체 정확도만 봐서는 읽을 수 없다.** epoch 1의 61.6 %와 epoch 10의 64.5 %는
-거의 같은데, 안에서 벌어지는 일은 정반대다. 행동별로 찍는 이유가 이것이다.
+- In a padded slot, **all** 85 token positions are padding.
+- When the CLS query attends there, every term of the softmax is masked out.
+- The result is not 0 but **NaN**.
+- Measured: in a batch of shape (3, 293, 85, 2048), **121** of 879 slots were all padding. The stored embeddings themselves contained no abnormal values.
 
-### 4.3 읽기와 계산의 비율
+**Why the loss did not filter it out.**
 
-20궤적(약 1 GB) 기준 **읽기 2~3초, 계산 1초**. 읽기가 지배하지만 실효 속도가 약 330 MB/s로
-나온다. 782궤적 37 GB로 환산하면 epoch당 약 110초, 40 epoch에 **약 1.2시간**이다. 착수 전에
-최악 32시간까지 열어 두었던 추정이 크게 좁혀졌고, 임베딩을 `/scratch`로 옮길 필요는 없다.
+- `weighted_loss` erased invalid steps with `losses * weights * valid`, but **NaN times 0 is still NaN**. Multiplication does not stop NaN.
+- So the sum became NaN, then the gradient, then the weights.
+- `argmax` over all-NaN logits returns index 0, which is STOP.
+- That is exactly the sequence from epoch 1's 28.5 % (near random) collapsing to epoch 2's 0.8 % (all STOP).
 
-(이 추정의 근거였던 `/data` 115 MB/s는 `frames_of`의 mmap이 만든 수치였다. 같은 파일을 통짜로
-읽으면 1 GB/s가 넘는다 — 145 MB 파일에서 mmap 배치읽기 1.12초 대 통짜 읽기 0.13초로 8.3배.
-NFS에서 mmap은 4 KB 페이지 단위 요청으로 쪼개지기 때문이다.)
+**Two fixes.** One removes the cause and one stops the spread.
+
+1. `policy.FrameSummary.forward` — an all-padding row leaves one position open. The summary that row produces is meaningless but finite, and downstream code already discards it via `valid`.
+2. `train.weighted_loss` — **select** with `torch.where` instead of multiplying. Multiplication lets NaN through; selection does not.
+
+The second alone revives the loss, but without the first, NaN flows into the LSTM. Both are needed.
+
+**Fix confirmed** on the same batch, with the same 121 all-padding slots:
+
+- all logits finite, loss 2.8923, **0 abnormal gradients**;
+- the loss value is plausible: random choice among 4 gives ln 4 = 1.386, and the inflection weight averages about 2×, so the product is about where it should be.
+
+### 4.2 The overfit gate passed — and the inflection weighting is visible
+
+```
+epoch   1 | accuracy 61.6% | stop   0.0% forward 91.7% left  4.3% right  3.1%
+epoch  10 | accuracy 64.5% | stop  75.0% forward 82.2% left 27.7% right 31.0%
+epoch  50 | accuracy 92.9% | stop  90.0% forward 93.3% left 91.3% right 93.1%
+epoch 200 | accuracy 99.4% | stop 100.0% forward 99.8% left 98.5% right 98.7%
+```
+
+- Epoch 1 is exactly the policy Appendix C.2 general 6 tries to prevent: it **only moves forward and never stops or turns**. Two thirds of the demonstrations are forward steps, so predicting only that pays off early.
+- At epoch 10, turns rise to 27–31 %. That is evidence that the inflection weighting and the 1.5× weight on stop and turn actually work.
+- After that, all four actions converge together.
+
+**This curve cannot be read from overall accuracy alone.** Epoch 1's 61.6 % and epoch 10's 64.5 % are almost equal, but what happens inside is the opposite. That is why accuracy is printed per action.
+
+### 4.3 The ratio of reading to compute
+
+For 20 trajectories (about 1 GB): **2–3 s of reading, 1 s of compute**.
+
+- Reading dominates, but the effective speed comes out at about 330 MB/s.
+- Scaled to 782 trajectories (37 GB), that is about 110 s per epoch, **about 1.2 hours** for 40 epochs.
+- The estimate before starting had allowed up to 32 hours in the worst case; it narrowed a lot.
+- There is no need to move the embeddings to `/scratch`.
+
+The `/data` figure of 115 MB/s behind that earlier estimate was produced by the mmap in `frames_of`.
+
+- Reading the same file in one piece exceeds 1 GB/s. On a 145 MB file, a batched mmap read took 1.12 s against 0.13 s for a whole-file read, 8.3× slower.
+- On NFS, mmap is split into requests of 4 KB pages.
 
 ---
 
-## 5단계 — 평가
+## Step 5 — evaluation
 
-### 5.1 행동 선택은 argmax — Listing 3이 명시한다
+### 5.1 Actions are chosen by argmax — Listing 3 states it
 
-부록 I Listing 3:
+Appendix I, Listing 3:
 
 ```python
 act_logits = policy.forward((seq, mask)).reshape(env.num_actions)
@@ -622,19 +593,21 @@ action = torch.argmax(act_logits)
 obs, _, _, _ = env.step(action)
 ```
 
-표집이 아니라 결정적 선택이다. `evaluate.py`도 `argmax`를 쓴다. ObjectNav에서 결정적
-정책은 좌회전만 반복하는 고리에 갇히기 쉬운데, 평가 로그의 `steps`가 상한 500에 몰리면
-그 증상이다. 논문이 그렇게 했으므로 그대로 둔다.
+This is deterministic selection, not sampling, and `evaluate.py` also uses `argmax`.
 
-### 5.2 디코딩 시드는 에피소드마다 다르다
+- In ObjectNav a deterministic policy easily gets trapped in a loop of turning left over and over.
+- The symptom is `steps` in the evaluation log piling up at the 500-step limit.
+- The paper did it this way, so we leave it.
 
-학습 때 시드는 `blake2b("{episode_id}:{frame_index}")`였다. 평가는 여러 에피소드를 동시에
-굴리고 목표별로 묶어 인코딩하므로 한 배치가 여러 에피소드에 걸친다. 처음에는 배치 전체에
-`f"eval:{goal}"` 하나를 넘겨서, **같은 목표를 가진 두 에피소드가 같은 스텝에서 같은 시드**를
-쓰고 있었다. 이미지가 다르니 생성 결과는 어차피 갈라져 정확성 문제는 아니었지만 학습과
-일관되지 않았다.
+### 5.2 The decoding seed differs per episode
 
-`encode_batch`가 이름 하나 또는 프레임당 하나를 받도록 고쳤다.
+During training the seed was `blake2b("{episode_id}:{frame_index}")`.
+
+- Evaluation runs several episodes at once and encodes them grouped by goal, so one batch spans several episodes.
+- At first a single `f"eval:{goal}"` was passed for the whole batch, so **two episodes with the same goal used the same seed at the same step**.
+- The images differ, so the generations diverged anyway and it was not a correctness problem. But it was inconsistent with training.
+
+`encode_batch` was changed to accept either one name or one per frame.
 
 ```python
 owners = [episode_id] * batch if isinstance(episode_id, str) else list(episode_id)
@@ -642,64 +615,57 @@ if len(owners) != batch:
     raise ValueError(f"{len(owners)} episode ids for {batch} frames")
 ```
 
-`encode.py`는 문자열을 넘기므로 시드가 한 비트도 바뀌지 않는다(`ep_A:7`이 이전과 같은 값).
-이미 만들어진 임베딩과 앞으로 만들 것이 섞여도 안전하고, 재인코딩이 필요 없다.
+`encode.py` passes a string, so its seeds do not change by a single bit (`ep_A:7` gives the same value as before). Embeddings already made and ones made later can be mixed safely, and no re-encoding is needed.
 
 ---
 
-## 4단계 이후
+## After step 4
 
-(진행하면서 채운다.)
+(To be filled in as we go.)
 
 ---
 
-## 6단계 — 이미지 인코더 대조군
+## Step 6 — the image-encoder control
 
-### 6.1 논문이 정하는 것 — 침묵하는 곳이 거의 없다
+### 6.1 What the paper settles — it is silent on almost nothing
 
-| 인용 | 출처 |
+| Quote | Source |
 |---|---|
-| "a policy on **Prismatic VLM image encoder embeddings** (equivalent to Minecraft approach (a), but with Dino+SigLIP)" | 본문 4.2 |
-| "instead using **task-agnostic embeddings from the VLM's image encoder** … For a fair comparison, we use **the exact same policy architecture and hyperparameters**" | 본문 4.1 (a) |
-| "replace the image embeddings with **a learned Transformer layer that condenses our input token embeddings (from the VLM, VLM image encoder, or VC-1)** into a single summary embedding" | 본문 4.2 |
-| "PR2L outperforms (a) … **even though both approaches receive the same visual features**, with PR2L simply transforming those features via prompting an LLM (**with no additional information from the environment**)" | 본문 5 |
+| "a policy on **Prismatic VLM image encoder embeddings** (equivalent to Minecraft approach (a), but with Dino+SigLIP)" | main text 4.2 |
+| "instead using **task-agnostic embeddings from the VLM's image encoder** … For a fair comparison, we use **the exact same policy architecture and hyperparameters**" | main text 4.1 (a) |
+| "replace the image embeddings with **a learned Transformer layer that condenses our input token embeddings (from the VLM, VLM image encoder, or VC-1)** into a single summary embedding" | main text 4.2 |
+| "PR2L outperforms (a) … **even though both approaches receive the same visual features**, with PR2L simply transforming those features via prompting an LLM (**with no additional information from the environment**)" | main text 5 |
 
-마지막 문장이 이 조건의 존재 이유다. 두 조건이 받는 픽셀이 같아야만 41.9 % 대 11.6 %를
-**프롬프팅의 효과**로 읽을 수 있다. 그러므로 구현에서 지켜야 할 것은 "비슷하게"가 아니라
-**같은 전처리·같은 백본·같은 산술**이다.
+The last sentence is why this condition exists.
 
-### 6.2 세 가지가 PR2L에만 걸린다
+- Only if both conditions receive the same pixels can 41.9 % vs 11.6 % be read as **the effect of prompting**.
+- So the implementation must keep **the same preprocessing, the same backbone and the same arithmetic**, not merely "something similar".
 
-| | 적용 | 근거 |
+### 6.2 Three things apply only to PR2L
+
+| | Applied | Evidence |
 |---|---|---|
-| 4×4 평균 풀링 | **함** | 부록 C.2 **일반** 5 — "policies that receive visual observations as a **sequence of tokens**"에 걸린다. 256 패치가 정확히 그것이다 |
-| PCA 4096→1024 | **안 함** | 부록 C.2 **PR2L 전용** 2. 문장도 "To reduce the size of VLM representations **for PR2L**" |
-| 두 층 stack | **안 함** | 같은 PR2L 전용 3. 시각 백본에는 그런 의미의 "마지막 두 층"이 없다 |
+| 4×4 average pooling | **yes** | Appendix C.2 **general** 5 — applies to "policies that receive visual observations as a **sequence of tokens**". 256 patches are exactly that |
+| PCA 4096→1024 | **no** | Appendix C.2 **PR2L-only** 2. Its sentence: "To reduce the size of VLM representations **for PR2L**" |
+| Stacking two layers | **no** | the same PR2L-only item 3. The vision backbone has no "last two layers" in that sense |
 
-#### 6.2.1 풀링 항목의 괄호에 이미지 인코더가 없다 — 그래도 적용이 맞다
+#### 6.2.1 The pooling item's parentheses do not list the image encoder — applying it is still right
 
-부록 C.2 일반 5의 열거는 이렇게 되어 있다.
+The list in Appendix C.2 general 5 reads:
 
-> "For policies that receive visual observations as a sequence of tokens (**PR2L, VC-1 with
-> patch embeddings**), we apply 2D average pooling with kernel sizes of 4 × 4 … **We do this to
-> ensure that policy performance differences are due to representation quality, not
-> architecture.**"
+> "For policies that receive visual observations as a sequence of tokens (**PR2L, VC-1 with patch embeddings**), we apply 2D average pooling with kernel sizes of 4 × 4 … **We do this to ensure that policy performance differences are due to representation quality, not architecture.**"
 
-괄호에 이미지 인코더가 없다. 한때 이것을 "논문은 대조군에 풀링을 안 했을 수도 있다"는
-가설로 세웠는데, **문장 자신의 근거와 충돌하므로 버린다.**
+The image encoder is not in the parentheses. We once set up the hypothesis "the paper may not have pooled the control", but **we drop it because it conflicts with the sentence's own rationale.**
 
-- 풀링의 목적이 "차이가 표현의 질에서 오게 하고 구조에서 오지 않게" 하는 것이다. 대조군만
-  256 토큰으로 두면 PR2L(16 시각 + 21 질문 + 32~48 생성 ≒ 78)보다 **세 배 넘게 긴 열**을
-  받게 되어, 목적이 정확히 뒤집힌다.
-- 본문 4.2는 요약 Transformer의 입력을 "our input token embeddings (from the VLM, **VLM
-  image encoder**, or VC-1)"로 적으며 대조군을 명시적으로 포함한다. 즉 대조군도 토큰 열을
-  Transformer에 넣는다.
-- 본문 4.1 (a)의 "the exact same policy architecture and hyperparameters"도 같은 방향이다.
+- The purpose of pooling is "to make differences come from representation quality, not architecture".
+  - Leaving only the control at 256 tokens would give it a sequence **more than three times longer** than PR2L's (16 visual + 21 question + 32–48 generated ≈ 78).
+  - That would reverse the purpose exactly.
+- Main text 4.2 describes the summary Transformer's input as "our input token embeddings (from the VLM, **VLM image encoder**, or VC-1)", explicitly including the control. So the control also feeds a token sequence into the Transformer.
+- "The exact same policy architecture and hyperparameters" in main text 4.1 (a) points the same way.
 
-따라서 괄호의 누락은 열거가 불완전한 것이고, **풀링 적용이 논문의 의도와 일치하는 유일한
-읽기**다. 우리 구현은 이대로 둔다.
+So the omission in the parentheses is an incomplete list, and **applying the pooling is the only reading consistent with the paper's intent**. Our implementation stays as it is.
 
-### 6.3 폭 2176은 논문에 없지만 모델에 있다
+### 6.3 The width 2176 is not in the paper, but it is in the model
 
 ```python
 # prismatic/models/backbones/vision/dinosiglip_vit.py
@@ -710,32 +676,26 @@ def forward(self, pixel_values):
 def embed_dim(self): return dino.embed_dim + siglip.embed_dim      # 1024 + 1152 = 2176
 ```
 
-Listing 1이 `def __init__(self, num_actions, tf_embed_dim=4096)`으로 폭을 **생성자 인자**로
-둔 이유가 이것이다. `policy.NavigationPolicy(token_dim=...)`으로 옮겼고, **1024로 낮추는
-투영 이후는 세 조건이 한 줄도 다르지 않다** — 부록 C.2 일반 5가 요구하는 통제다.
+This is why Listing 1 makes the width a **constructor argument**: `def __init__(self, num_actions, tf_embed_dim=4096)`.
 
-#### 6.3.1 투영기 앞에서 뽑는가 뒤에서 뽑는가 — 부록 G가 답한다
+- It moved into `policy.NavigationPolicy(token_dim=...)`.
+- **After the projection down to 1024, the three conditions do not differ by a single line.** That is the control Appendix C.2 general 5 requires.
 
-시각 백본의 출력(2176)과 projector를 통과한 뒤의 값(4096) 중 어느 쪽이 "image encoder
-embeddings"인지는 Habitat 절에 없다. 나중에 부록 G(Minecraft 세부)에서 답을 찾았다.
+#### 6.3.1 Before or after the projector — Appendix G answers
 
-> "InstructBLIP's token embeddings are larger than **ViT-g/14's (used in the VLM image encoder
-> baseline)**, and so may carry more information. … to ensure consistent policy expressivity, we
-> include **a learned linear layer projecting all representations for this baseline and our
-> approach to the same size (512 dimensions)**"
+The Habitat section does not say which is the "image encoder embeddings": the vision-backbone output (2176) or the value after the projector (4096). The answer turned up later in Appendix G (Minecraft details).
 
-ViT-g/14는 InstructBLIP의 **시각 타워 원본**이고 Q-Former 이전이다. 즉 대조군은 언어 쪽으로
-넘어가기 전의 백본 출력을 쓴다. 두 조건의 폭이 서로 다르다는 사실을 논문이 명시적으로
-언급하고, 그 차이를 **학습된 선형층 하나로 흡수**한다는 점까지 우리 구현과 같다 —
-Minecraft에서는 512로, Habitat Listing 1에서는 1024로 내린다. Habitat 대조군은 "equivalent
-to Minecraft approach (a), but with Dino+SigLIP"이므로 같은 규칙이 걸린다.
+> "InstructBLIP's token embeddings are larger than **ViT-g/14's (used in the VLM image encoder baseline)**, and so may carry more information. … to ensure consistent policy expressivity, we include **a learned linear layer projecting all representations for this baseline and our approach to the same size (512 dimensions)**"
 
-따라서 **projector 이전 2176**이 맞고, 이것은 우리가 고른 값이 아니라 논문이 정한 값이다.
+- ViT-g/14 is InstructBLIP's **original vision tower**, before the Q-Former. So the control uses the backbone output before it crosses to the language side.
+- The paper explicitly mentions that the two conditions have different widths and **absorbs the difference with one learned linear layer**, as our implementation does. Minecraft reduces to 512; Habitat's Listing 1 reduces to 1024.
+- The Habitat control is "equivalent to Minecraft approach (a), but with Dino+SigLIP", so the same rule applies.
 
-#### 6.3.2 백본의 어느 층인가 — 우리가 고르지 않았다
+So **2176, before the projector,** is right. It is a value the paper fixed, not one we chose.
 
-DINOv2도 SigLIP도 마지막 층이 아니라 **끝에서 두 번째 층**을 낸다. Prismatic이 그렇게
-바꿔 놓았기 때문이다.
+#### 6.3.2 Which layer of the backbone — not our choice
+
+Both DINOv2 and SigLIP output **the second-to-last layer**, not the last, because Prismatic changed them to.
 
 ```python
 # dinosiglip_vit.py:61  "By default set `get_intermediate_layers` to return the
@@ -744,130 +704,127 @@ self.dino_featurizer.forward = unpack_tuple(
     partial(self.dino_featurizer.get_intermediate_layers, n={len(...blocks) - 2}))
 ```
 
-우리는 `vlm.vision_backbone(pixel_values)`를 그대로 호출하므로 PR2L 경로가 밟는 층을 그대로
-밟는다. 층 선택은 구현 결정이 아니라 상속이다. 256개(16×16)가 나오는 것도 여기서 확인된다 —
-`get_intermediate_layers`가 접두 토큰(CLS·register)을 빼고 패치만 주기 때문이고,
-`encode_vision_batch`가 개수를 검사해 다르면 즉시 멈춘다.
+- We call `vlm.vision_backbone(pixel_values)` as is, so we take exactly the layer the PR2L path takes. The layer choice is inherited, not an implementation decision.
+- This also confirms why there are 256 tokens (16×16): `get_intermediate_layers` drops the prefix tokens (CLS, registers) and returns only patches.
+- `encode_vision_batch` checks the count and stops at once if it differs.
 
-### 6.4 정밀도를 한 번 틀렸다가 고쳤다
+### 6.4 The precision was wrong once and then fixed
 
-처음에는 시각 백본을 **float32**로 돌렸다. 이유는 "rtx2080에는 bfloat16이 없는데 그 카드가
-13장 놀고 있으니, 카드에 맞춰 정밀도를 정하자"였다. **순서가 거꾸로였다.**
+At first the vision backbone ran in **float32**. The reasoning was: "rtx2080 has no bfloat16 and 13 of those cards are idle, so set the precision to fit the cards." **That was backwards.**
 
-`load_vlm()`은 모델 전체를 `llm_backbone.half_precision_dtype`으로 캐스팅하고, 그 값은
-**bfloat16**이다(`llama2.py`: "LLaMa-2 was trained in BF16"). 즉 PR2L 경로에서 시각 백본은
-bfloat16으로 돈다. 대조군을 float32로 돌리면 더 정확하기는 해도 **"the same visual
-features"가 아니게 된다.** 이 대조군의 가치는 정확도가 아니라 일치에서 나온다.
+- `load_vlm()` casts the whole model to `llm_backbone.half_precision_dtype`, which is **bfloat16** (`llama2.py`: "LLaMa-2 was trained in BF16").
+- So on the PR2L path the vision backbone runs in bfloat16.
+- Running the control in float32 would be more accurate, but **it would no longer be "the same visual features"**.
+- This control's value comes from agreement, not accuracy.
 
-고친 내용은 셋이다.
+Three fixes:
 
-1. `load_vision_backbone`이 `torch.bfloat16`으로 캐스팅한다.
-2. `encode_vision_batch`가 **CoT 경로와 같은 형태**로 돈다 — float32 픽셀을 넣고 autocast가
-   캐스팅한다. dtype만 맞추고 형태가 다르면 누적 방식이 갈릴 수 있다.
-3. bfloat16을 지원하지 않는 카드에 떨어지면 `RuntimeError`로 **즉시 중단**한다. 샤드마다
-   정밀도가 다른 것이 가장 나쁜 결과다.
+1. `load_vision_backbone` casts to `torch.bfloat16`.
+2. `encode_vision_batch` runs **in the same form as the CoT path**: float32 pixels go in and autocast does the casting. Matching only the dtype while the form differs could change how values accumulate.
+3. On a card without bfloat16, it **stops immediately** with a `RuntimeError`. Having shards at different precisions is the worst outcome.
 
-대가는 Turing 카드를 쓸 수 없다는 것이고, 작업은 `--partition=rtx5090,rtx4090,rtx3090`으로
-bfloat16 카드만 요청한다.
+The cost is that Turing cards cannot be used, and the job requests only bfloat16 cards with `--partition=rtx5090,rtx4090,rtx3090`.
 
-**저장 정밀도는 원래부터 양쪽이 같다** — `STORE_DTYPE = np.float16`. 헷갈리기 쉬운 지점이라
-적어 둔다: 저장이 float16이고 연산이 bfloat16이다.
+**The stored precision was always the same on both sides**: `STORE_DTYPE = np.float16`. This is easy to confuse, so to state it plainly: storage is float16, compute is bfloat16.
 
-### 6.5 가중치가 같다는 것은 우연이 아니다
+### 6.5 That the weights are the same is no accident
 
-Prismatic 체크포인트는 projector와 언어 모델만 담는다.
+A Prismatic checkpoint contains only the projector and the language model.
 
 ```python
 assert "projector" in model_state_dict and "llm_backbone" in model_state_dict, \
     "PrismaticVLM `from_pretrained` expects checkpoint with keys for `projector` AND `llm_backbone`!"
 ```
 
-시각 백본은 두 경로 모두 timm에서 받는다. 따라서 백본만 따로 세워도 **VLM 안의 것과 같은
-가중치**이고, 논문의 "same visual features"가 이 구현에서도 참이 된다.
+Both paths get the vision backbone from timm. So a backbone built on its own has **the same weights as the one inside the VLM**, and the paper's "same visual features" holds in this implementation too.
 
-### 6.6 실측
+### 6.6 Measurements
 
 | | |
 |---|---|
-| 속도 | **22.5 프레임/s** (rtx5090, 배치 32) — CoT 3.95의 5.7배 |
-| 프레임당 | 16토큰 × 2176 × 2바이트 = **68 KB** (CoT 332 KB의 5분의 1) |
-| 전체 | 1,219,318 프레임 → **15 GPU-시간**, 약 83 GB |
-| 값 범위 | −71.9 ~ 55.4, 비정상값 0 |
+| Speed | **22.5 frames/s** (rtx5090, batch 32) — 5.7× CoT's 3.95 |
+| Per frame | 16 tokens × 2176 × 2 bytes = **68 KB** (a fifth of CoT's 332 KB) |
+| Total | 1,219,318 frames → **15 GPU-hours**, about 83 GB |
+| Value range | −71.9 to 55.4, 0 abnormal values |
 
-**7B를 올리지 않는 것이 실무적으로 중요하다.** 백본만이면 VRAM이 20 GB에서 3 GB로 줄어,
-PR2L이 3090 넉 장을 19시간 쓰는 동안 **다른 카드에서 병렬로** 돌 수 있다. 처음에는
-`--dependency=afterany`로 묶어 19시간을 기다리게 해 두었는데, 그럴 이유가 없었다.
+**Not loading the 7B model matters in practice.**
+
+- The backbone alone cuts VRAM from 20 GB to 3 GB.
+- So it can run **in parallel on other cards** while PR2L occupies four 3090s for 19 hours.
+- At first it was chained with `--dependency=afterany` to wait those 19 hours. There was no reason to.
 
 ---
 
-## 7단계 — 표현의 PCA 그림 (보류, 설계 확정)
+## Step 7 — PCA figure of the representations (on hold, design settled)
 
-계획과 남은 작업은 `PLAN.md` §6.3에 있다. 여기에는 이미 만들어진 것만 적는다.
+The plan and remaining work are in `PLAN.md` §6.3. Only what has already been made is recorded here.
 
-**전문가 롤아웃 28궤적 / 2,304프레임** (`rollout.py`, 작업 10341, 2분 42초).
+**Expert rollouts: 28 trajectories / 2,304 frames** (`rollout.py`, job 10341, 2 min 42 s).
 
-| | 값 | 대조 |
+| | Value | Comparison |
 |---|---|---|
-| 목표 도달 | **28/28** | 최단경로 추종기는 거의 최적이므로 100 %가 정상. 80 % 미만이면 실패 처리하게 해 두었다 |
-| 평균 스텝 | **82** | 본문: "taking **80 steps** for a privileged shortest path follower to succeed and 150+ for humans" |
-| 사람 시연 평균 | 155 | 같은 문장의 "150+"와 일치 |
-| 출발 거리 | 4.0 ~ 21.9 m | 색(가치)이 실제로 변화를 보이기에 충분한 폭 |
+| Reached goal | **28/28** | the shortest-path follower is near optimal, so 100 % is normal. Below 80 % is set to count as a failure |
+| Mean steps | **82** | main text: "taking **80 steps** for a privileged shortest path follower to succeed and 150+ for humans" |
+| Human demonstration mean | 155 | matches the "150+" in the same sentence |
+| Starting distance | 4.0 to 21.9 m | a wide enough range for the colour (value) to actually vary |
 
-30이 아니라 28인 것은 고른 4개 장면에서 특정 물체의 에피소드가 10개에 못 미쳤기 때문이다.
-장면 수를 늘리면 30을 채울 수 있고, 그림의 성격은 바뀌지 않는다.
+There are 28 rather than 30 because some objects had fewer than 10 episodes in the 4 chosen scenes. Adding scenes would fill 30 without changing the character of the figure.
 
-매 스텝의 **목표까지 측지거리**를 함께 기록했다. 이것이 논문의 색(오라클의 가치)에 대응하는
-값인 이유는 `PLAN.md` §6.3에 적었다.
+The **geodesic distance to the goal** was recorded at every step. Why it corresponds to the paper's colour (the oracle's value) is explained in `PLAN.md` §6.3.
 
-### 6.7 rtx5090 경고 — 확인 후 무해로 판정
+### 6.7 The rtx5090 warning — checked and judged harmless
 
-이미지 인코더 인코딩 전량(7,824궤적, 80 GB)이 rtx5090에서 돌았는데, 학습을 시작할 때 이
-경고가 stderr에 있는 것을 발견했다.
+The whole image-encoder encoding (7,824 trajectories, 80 GB) ran on rtx5090 cards. When training started, this warning turned up in stderr:
 
 ```
 NVIDIA GeForce RTX 5090 with CUDA capability sm_120 is not compatible with the current
 PyTorch installation. The current PyTorch install supports CUDA capabilities sm_50 ... sm_90.
 ```
 
-**"돌아갔으니 괜찮다"로 넘길 수 없는 종류다.** 커널이 조용히 틀린 값을 내는 경우는 4단계의
-NaN 버그와 같은 부류 — 학습은 진행되는데 값이 틀린 — 이고, 걸린 것이 11 GPU-시간과 조건
-하나 전체였다.
+**This is not the kind of thing to wave through with "it ran, so it's fine".**
 
-**정황 증거는 정상 쪽이었다**: GPU가 실제로 점유돼 있었고(6 GB, 97 %), CPU 대체가 아니었으며,
-임베딩에 NaN이나 발산이 없었고, 학습 첫 epoch도 그럴듯했다. 그러나 정황은 검증이 아니다.
+- A kernel silently producing wrong values is the same class of bug as step 4's NaN: training proceeds while the values are wrong.
+- What was at stake was 11 GPU-hours and one entire condition.
 
-**대조 방법**: 같은 프레임 6장을 **CPU에서 float32로** 다시 통과시켜 저장된 값과 비교했다.
-정밀도가 달라 완전히 같을 수는 없지만(bfloat16 연산 후 float16 저장), 커널이 망가졌다면
-차이가 반올림 수준을 한참 넘는다.
+**The circumstantial evidence said everything was normal.**
+
+- The GPU really was occupied (6 GB, 97 %), so it was not a CPU fallback.
+- The embeddings had no NaN or divergence, and the first training epoch looked plausible.
+
+But circumstance is not verification.
+
+**Comparison.** We passed the same 6 frames again **on the CPU in float32** and compared them with the stored values.
+
+- With different precisions they cannot match exactly (bfloat16 compute, then float16 storage).
+- But if the kernels were broken, the difference would be far beyond rounding.
 
 ```
-최대 절대차 0.0151   (값 범위 −71.9 ~ 55.4)
-최대 상대차 0.0220   (bfloat16 가수 8비트가 주는 약 0.008에 float16 저장이 얹힌 정도)
-상관        1.000000
+max absolute difference 0.0151   (value range −71.9 to 55.4)
+max relative difference 0.0220   (about the 0.008 from bfloat16's 8-bit mantissa, plus float16 storage)
+correlation             1.000000
 ```
 
-**정상**이다. 경고는 이 빌드에 sm_120 네이티브 커널이 없다는 뜻이고, 드라이버가 하위
-아키텍처의 PTX를 JIT 컴파일해 실행한다. 재인코딩하지 않았다.
+It is **fine**. The warning means this build has no native sm_120 kernels, and the driver JIT-compiles PTX for a lower architecture and runs that. We did not re-encode.
 
-**남길 것 하나**: `load_vision_backbone(device="cpu")`는 그대로 쓸 수 없다. 가중치를
-bfloat16으로 캐스팅하는데 `encode_vision_batch`의 autocast는 `device.type == "cuda"`일 때만
-켜지므로, CPU에서는 float32 입력이 bfloat16 가중치를 만나 죽는다. 검증에서 이 경로를 처음
-밟아 드러났다. 실행 경로가 항상 cuda라 실무에는 영향이 없어 고치지 않았다.
+**One thing to note.** `load_vision_backbone(device="cpu")` cannot be used as is.
 
-### 5.3 성공 판정이 habitat-lab의 것과 같은지 확인
+- It casts the weights to bfloat16, but the autocast in `encode_vision_batch` turns on only when `device.type == "cuda"`.
+- On the CPU, float32 input therefore meets bfloat16 weights and crashes.
+- This surfaced the first time the check took that path.
+- The run path is always cuda, so it has no practical effect and was not fixed.
 
-논문은 성공을 스스로 정의하지 않는다. 부록 C.1이 "the defaults provided by Habitat, as
-specified in the HM3D ObjectNav configuration file"이라고 위임하므로, 이 항목은 읽어서 판단할
-문제가 아니라 **대조해서 확인할 문제**다. 자세 변환을 검증했던 방식과 같다.
+### 5.3 Confirming that the success check matches habitat-lab's
 
-**설정 파일이 정하는 것** (`objectnav_hm3d.yaml` + 상속받는 `task/objectnav.yaml`):
+The paper does not define success itself. Appendix C.1 delegates it to "the defaults provided by Habitat, as specified in the HM3D ObjectNav configuration file". So this item is not settled by reading; it has to be **confirmed by comparison**, the same way the pose conversion was verified.
+
+**What the configuration fixes** (`objectnav_hm3d.yaml` + the inherited `task/objectnav.yaml`):
 
 ```yaml
 distance_to: VIEW_POINTS      success_distance: 0.1      max_episode_steps: 500
 turn_angle: 30   hfov: 79   height: 0.88   radius: 0.18   allow_sliding: False
 ```
 
-**측정 코드** (`habitat/tasks/nav/nav.py`):
+**The measuring code** (`habitat/tasks/nav/nav.py`):
 
 ```python
 # DistanceToGoal
@@ -877,824 +834,862 @@ distance    = sim.geodesic_distance(current_position, view_points, episode)
 is_stop_called and distance_to_target < success_distance
 ```
 
-세 가지가 맞아야 같은 판정이고, 셋 다 소스에서 확인했다.
+Three things must match for the check to be the same, and all three were confirmed in the source.
 
-| | habitat-lab | 이 구현 |
+| | habitat-lab | This implementation |
 |---|---|---|
-| 관찰 지점 | `episode.goals = goals_by_category[goals_key]`, `goals_key = f"{basename(scene_id)}_{object_category}"` — **그 물체의 모든 인스턴스** | 같은 키로 같은 사전을 조회 |
-| 거리 | `HabitatSim.geodesic_distance`가 `habitat_sim.MultiGoalShortestPath`에 전 지점을 `requested_ends`로 넣음 | `geodesic_to_viewpoints`가 같은 호출 |
-| 임계 | `< 0.1` | `<= 0.1` (경계값에서만 다름) |
+| Viewpoints | `episode.goals = goals_by_category[goals_key]`, `goals_key = f"{basename(scene_id)}_{object_category}"` — **every instance of that object** | looks up the same dictionary with the same key |
+| Distance | `HabitatSim.geodesic_distance` passes every point as `requested_ends` to `habitat_sim.MultiGoalShortestPath` | `geodesic_to_viewpoints` makes the same call |
+| Threshold | `< 0.1` | `<= 0.1` (differs only exactly at the boundary) |
 
-`episode.goals`가 **카테고리의 모든 인스턴스**라는 점이 중요하다. "의자를 찾아라"는 집 안의
-모든 의자의 모든 관찰 지점이 목표라는 뜻이고, 에피소드당 관찰 지점이 중앙 741개인 이유다.
+It matters that `episode.goals` holds **every instance of the category**. "Find a chair" means every viewpoint of every chair in the house is a goal, which is why the median episode has 741 viewpoints.
 
-**대조 결과** (`evaluate.py --check-success`, 작업 10489):
+**Comparison result** (`evaluate.py --check-success`, job 10489):
 
 ```
-최대 거리 오차   0.000e+00 m
-성공 판정 불일치 0
-→ habitat-lab의 판정과 동일
+largest distance error  0.000e+00 m
+success disagreements   0
+-> same as habitat-lab
 ```
 
-항행 가능 영역의 무작위 위치를 두 방식으로 채점해 비교한 것이고, 오차가 정확히 0이다.
-`--check-success`로 언제든 다시 돌릴 수 있다.
+This scores random positions in the navigable area both ways and compares them, and the error is exactly 0. It can be rerun at any time with `--check-success`.
 
-**한 번 실패했다.** 검사 블록을 모델 적재 뒤에 두어, 판정을 비교하기도 전에 시각 백본을
-Turing 카드에 올리려다 bfloat16 가드에 걸려 죽었다(작업 10488). 이 검사는 pathfinder만
-필요하므로 블록을 체크포인트·정책·모델보다 앞으로 옮겼다. 가드 자체는 의도대로 동작했다 —
-조용히 다른 정밀도로 도는 대신 멈췄다.
+**It failed once.**
+
+- The check block sat after model loading. Before it could compare anything, it tried to load the vision backbone onto a Turing card and died at the bfloat16 guard (job 10488).
+- The check needs only the pathfinder, so the block was moved ahead of the checkpoint, policy and model.
+- The guard itself worked as intended: it stopped instead of silently running at a different precision.
 
 ---
 
-# 부록 Z. 고쳐야 할 것 (2026-08-26 코드 감사)
+# Appendix Z. Things to fix (code audit, 2026-08-26)
 
-CoT 평가가 도는 동안 파이프라인 전체를 다시 읽으며 정리했다. 감사의 출발점은 "우리 성공률이
-논문보다 두 배 높은 것이 버그 때문인가"였고, **성공률을 부풀리는 버그는 찾지 못했다.** 아래는
-그 과정에서 나온 실제 결함들이며, 셋 다 결과를 뒤집지 않지만 셋 다 논문의 명세와 다르다.
+We reread the whole pipeline while the CoT evaluation ran. The audit started from the question "is our success rate twice the paper's because of a bug?". **We found no bug that inflates the success rate.**
 
-## Z.1 시각 토큰이 한 칸 밀린다 — 가장 큰 것
+Below are the real defects found along the way. None of the three overturns a result, but all three differ from the paper's specification.
 
-Prismatic이 언어 모델에 넣는 순서는 `prismatic/models/vlms/prismatic.py:329`가 정한다.
+## Z.1 The visual tokens are shifted by one position — the biggest one
+
+The order in which Prismatic feeds the language model is set at `prismatic/models/vlms/prismatic.py:329`.
 
 ```python
 multimodal_embeddings = torch.cat([
     input_embeddings[multimodal_indices, :1, :],   # BOS
-    projected_patch_embeddings,                    # 패치 256개
-    input_embeddings[multimodal_indices, 1:, :],   # 나머지 질문
+    projected_patch_embeddings,                    # 256 patches
+    input_embeddings[multimodal_indices, 1:, :],   # rest of the question
 ], dim=1)
 ```
 
-`vlm_features._assemble`은 이렇게 자른다.
+`vlm_features._assemble` sliced it like this:
 
 ```python
-visual = prefix[:, :VISUAL_GRID**2]     # BOS + 패치 0~254
-text   = prefix[:, VISUAL_GRID**2:]     # 패치 255 + 질문
+visual = prefix[:, :VISUAL_GRID**2]     # BOS + patches 0–254
+text   = prefix[:, VISUAL_GRID**2:]     # patch 255 + question
 ```
 
-**한 칸 밀렸다.** `prefix[:, 1:257]`이 시각이고, BOS는 질문 쪽에 붙어야 한다.
+**It is off by one.** `prefix[:, 1:257]` is the visual span, and BOS belongs with the question.
 
-`visual_count = prefix.shape[1] - prompt_length`가 256으로 나와 검사를 통과하는 이유는, 총
-길이가 `1 + 256 + (prompt_length-1)`이라 **어디서 자르든 차이가 256이기 때문**이다. 이 검사는
-길이만 보고 위치는 보지 않는다.
+`visual_count = prefix.shape[1] - prompt_length` comes out at 256 and passes the check, because the total length is `1 + 256 + (prompt_length-1)`: **wherever you cut, the difference is 256**. The check looks at length only, not position.
 
-**영향**
+**Effects**
 
-- 4×4 풀링이 공간적으로 이웃하지 않는 패치를 함께 평균한다. BOS가 첫 풀링 토큰에 섞인다
-- 패치 255는 풀링을 피해 "질문 토큰"으로 남는다
-- **정보 손실은 없다** — BOS와 256패치가 모두 표현에 있고 토큰 총 개수도 의도대로다
-- **PR2L 경로에만 있다.** `encode_vision_batch`는 백본에서 패치를 직접 받아 BOS가 없다
+- The 4×4 pooling averages together patches that are not spatial neighbours, and BOS is mixed into the first pooled token.
+- Patch 255 escapes pooling and remains as a "question token".
+- **No information is lost.** BOS and all 256 patches are in the representation, and the total token count is as intended.
+- **It affects only the PR2L path.** `encode_vision_batch` takes patches straight from the backbone, so there is no BOS.
 
-즉 **CoT만 시각 정보가 흐트러진 채로 학습됐고, 그 상태로 이미지 인코더를 이겼다.** 성능을
-낮추는 방향의 결함이므로 우리 수치가 높은 이유가 아니다. 고치면 CoT가 더 오를 여지가 있다.
+So **only CoT was trained with scrambled visual information, and it still beat the image encoder.** The defect pushes performance down, so it is not why our numbers are high. Fixing it may raise CoT further.
 
-**수정 완료 (2026-08-26).** `_assemble`이 이제 이렇게 자른다.
+**Fixed (2026-08-26).** `_assemble` now slices like this:
 
 ```python
 visual = prefix[:, 1:1 + VISUAL_GRID**2]
 text   = torch.cat([prefix[:, :1], prefix[:, 1 + VISUAL_GRID**2:]], dim=1)
 ```
 
-**단, 지금까지의 모든 산출물은 수정 전 코드로 만들어졌다.** 저장된 임베딩(1.2M 프레임), 학습된
-체크포인트, 그리고 이 문서에 실린 모든 성공률과 PCA 수치가 그렇다. 수정된 코드로 같은 결과를
-얻으려면 **재인코딩 13시간 + 재학습 7시간 + 재평가 1시간**이 필요하고, 그 판단은 따로 한다.
+**But every output so far was made with the code before the fix.** That covers:
 
-**실측으로도 확인했다 (작업 10749).** 인과 마스킹 때문에 위치 0은 자기 자신만 볼 수 있으므로,
-그 자리가 BOS라면 이미지가 바뀌어도 은닉 상태가 변하지 않아야 한다. 서로 다른 두 이미지를 같은
-프롬프트로 통과시킨 결과다.
+- the stored embeddings (1.2M frames);
+- the trained checkpoints;
+- every success rate and PCA figure in this document.
+
+Getting the same results with the fixed code needs **13 hours of re-encoding + 7 hours of retraining + 1 hour of re-evaluation**. That decision is made separately.
+
+**Also confirmed by measurement (job 10749).** With causal masking, position 0 can only see itself. If that position is BOS, its hidden state must not change when the image changes. Two different images passed through with the same prompt:
 
 ```
-첫 토큰 id 1 | BOS id 1 | 질문 길이 18
-prefill 길이 274 = 256 + 18
+first token id 1 | BOS id 1 | question length 18
+prefill length 274 = 256 + 18
 
-위치   0:  두 이미지 간 최대 차이  0.000e+00   ← 이미지와 무관 = BOS
-위치   1:  1.175e+01
-위치   2:  7.656e+00
-위치 255:  7.547e+00
-위치 256:  6.203e+00
+position   0:  max difference between the two images  0.000e+00   ← independent of the image = BOS
+position   1:  1.175e+01
+position   2:  7.656e+00
+position 255:  7.547e+00
+position 256:  6.203e+00
 ```
 
-위치 0의 차이가 **정확히 0**이고 위치 1부터 커진다. 패치는 1번에서 시작한다. 소스 확인과 실측이
-같은 답을 냈다.
+The difference at position 0 is **exactly 0**, and it grows from position 1. The patches start at 1. Reading the source and measuring gave the same answer.
 
-길이 검사가 왜 무력했는지도 이 출력에 드러난다 — `274 − 18 = 256`이라, 어디서 자르든 256이 나온다.
+The output also shows why the length check was powerless: `274 − 18 = 256`, so any cut gives 256.
 
-**중간 상태를 만들지 않는 것이 중요하다.** 인코딩만 고치고 옛 체크포인트로 평가하면, 정책이 본 적
-없는 표현을 받게 되어 성능이 떨어지는데 그 원인이 버그 수정인지 다른 무엇인지 구분할 수 없다.
-인코딩·학습·평가는 한 묶음으로 다시 돌려야 한다.
+**It is important not to create an in-between state.**
 
-## Z.2 학습은 float16, 평가는 float32
+- Fixing only the encoding and evaluating with an old checkpoint would feed the policy representations it has never seen.
+- Performance would drop, and there would be no telling whether the bug fix or something else caused it.
+- Encoding, training and evaluation must be rerun as one bundle.
+
+## Z.2 Training in float16, evaluation in float32
 
 ```python
-# encode.py:218        학습 데이터로 저장할 때
+# encode.py:218        when storing training data
 pieces.append(reduced.astype(np.float16))
-# evaluate.py:434      평가에서 만들 때
+# evaluate.py:434      when built during evaluation
 tokens[slot, 0, :count] = torch.from_numpy(reduced)   # float32
 ```
 
-정책이 float16으로 반올림된 토큰으로 학습하고 평가에서는 반올림되지 않은 값을 본다. 상대
-오차가 10^-3 수준이고 **두 조건에 똑같이 적용**되므로 비교는 왜곡되지 않지만, "학습과 평가가
-같은 표현을 쓴다"는 전제와 어긋난다.
+The policy trains on tokens rounded to float16 but sees unrounded values at evaluation.
 
-**수정 (2026-09-10 구현)**: `STORE_DTYPE`을 `vlm_features.py` 한 곳으로 옮기고 — 이전에는
-`encode.py`와 `figure_encode.py`에 같은 값이 두 번 적혀 있었다 — 평가의 롤아웃도 같은 상수로
-반올림하게 했다. 재인코딩은 필요 없고 평가만 다시 돌리면 된다.
+- The relative error is about 10^-3 and **applies equally to both conditions**, so the comparison is not distorted.
+- But it breaks the premise that "training and evaluation use the same representation".
 
-**다만 기본값은 꺼짐(`--match-train-precision`)이다.** 지금까지 보고한 모든 성공률(이미지
-25.2 %, C3 13.6 %, C3′ 15.2 %, CoT 60.2 %)이 반올림 없이 나온 값이라, 켠 채로 새 평가를
-돌리면 레시피 효과에 이 수정이 섞인다. 부록 X가 폭과 깊이를 한 번에 바꿔 두 실행을 더 써야
-했던 것과 같은 종류의 실수다.
+**Fix (implemented 2026-09-10).**
 
-**언제 켜는가**: 서로 비교할 실행 묶음 전체를 켠 채로 돌릴 때. 그 전에 대조 하나가 필요하다 —
-기존 체크포인트(예: `stageB_image`, 25.2 %)를 켠 채 다시 평가해 총계가 잡음 안에서 같은지
-본다. 부록 V.10에서 입력이 2.4e-7까지 일치해도 궤적은 갈렸지만 총계는 1.0σ 안에서 맞았으므로,
-1e-3 섭동에서도 총계는 견딜 것으로 예상하나 측정된 바는 없다.
+- `STORE_DTYPE` moved to one place, `vlm_features.py`. Before, the same value was written twice, in `encode.py` and in `figure_encode.py`.
+- Evaluation rollouts now round with the same constant.
+- No re-encoding is needed; only the evaluation has to be rerun.
 
-**대조 결과 (2026-09-13, 작업 15850)**: `stageB_image`를 반올림을 켠 채 같은 500 에피소드로
-다시 평가했다. **27.4 % 대 25.2 %, +2.2 %p, 0.8σ** — 구분되지 않는다. float16 반올림은 총계를
-움직이지 않으므로 지금까지의 모든 수치는 그대로 유효하고, 이후 실행은 켠 채로 돌려도 과거와
-비교할 수 있다.
+**But the default is off (`--match-train-precision`).**
 
-## Z.3 5090에서 PyTorch가 JIT 폴백으로 돈다
+- Every success rate reported so far (image 25.2 %, C3 13.6 %, C3′ 15.2 %, CoT 60.2 %) came out without rounding.
+- Turning it on for new evaluations would mix this fix into the recipe effect.
+- That would be the same kind of mistake as Appendix X, which changed width and depth at once and needed two more runs.
+
+**When to turn it on.** When a whole batch of runs to be compared with each other is run with it on.
+
+- One comparison is needed first: re-evaluate an existing checkpoint (e.g. `stageB_image`, 25.2 %) with it on, and see whether the total is the same within noise.
+- In Appendix V.10 the trajectories diverged even with inputs matching to 2.4e-7, yet the totals agreed within 1.0σ.
+- So the totals are expected to survive a 1e-3 perturbation too, but this has not been measured.
+
+**Comparison result (2026-09-13, job 15850).** `stageB_image` was re-evaluated with rounding on, on the same 500 episodes: **27.4 % vs 25.2 %, +2.2 %p, 0.8σ** — not distinguishable.
+
+- float16 rounding does not move the total, so every number so far stays valid.
+- Later runs can be run with it on and still be compared with the past.
+
+## Z.3 PyTorch runs in JIT fallback on the 5090
 
 ```
-torch 2.2.0, CUDA 빌드 11.8  →  sm_120 커널 없음
+torch 2.2.0, CUDA build 11.8  →  no sm_120 kernels
 ```
 
-에피소드당 소요가 3090 137초, 4090 177초인데 **5090은 423~582초**다. 그림 인코딩에서도 5090이
-0.78 프레임/s, 3090이 3.05 프레임/s였다 — 당시 프롬프트 길이 차이로 설명했으나 **틀렸다.**
+An episode takes 137 s on a 3090 and 177 s on a 4090, but **423–582 s on a 5090**. In the figure encoding too, the 5090 ran at 0.78 frames/s and the 3090 at 3.05. That was put down to a difference in prompt length at the time, **wrongly**.
 
-**수정**: 별도 환경에 torch 2.7 + cu128을 설치한다. habitat-sim 0.3.3이 `torchvision 0.17.0
-py39_cu118`과 묶여 있어 재빌드나 버전 맞추기가 필요하다. **기존 환경은 보존**하고, 새 환경에서
-같은 체크포인트로 한 장면을 평가해 성공률이 일치하는지 먼저 대조한다. 일치하지 않으면 버전
-탓인지 실수 탓인지부터 가려야 한다.
+**Fix.** Install torch 2.7 + cu128 in a separate environment.
 
-세 조건(image / cot / no-cot)을 **모두 새 환경에서 다시** 돌릴 때 적용하는 것이 맞다. 지금
-바꾸면 이미지 인코더의 25.2 %와 산술 기반이 달라진다.
+- habitat-sim 0.3.3 is tied to `torchvision 0.17.0 py39_cu118`, so it needs a rebuild or careful version matching.
+- **Keep the existing environment.** In the new one, first evaluate one scene with the same checkpoint and check that the success rate matches.
+- If it does not match, first establish whether the version or a mistake is to blame.
 
-## Z.4 고친 것
+The right time to switch is when all three conditions (image / cot / no-cot) are **rerun in the new environment**. Switching now would put the image encoder's 25.2 % on a different arithmetic footing.
 
-`evaluate.check_success_against_habitat`의 부등호가 한쪽은 `<`, 다른 쪽은 `<=`였다. 채점이
-아니라 대조 코드이고 경계값에 걸릴 확률이 0이라 영향은 없었지만, 대조의 의미가 약해지므로
-양변을 `<=`로 맞췄다.
+## Z.4 What was fixed
 
-## Z.5 검사해서 이상 없었던 것
+The inequalities in `evaluate.check_success_against_habitat` were `<` on one side and `<=` on the other.
 
-| 항목 | 확인 |
+- It is comparison code, not scoring, and the chance of hitting the boundary exactly is zero, so it had no effect.
+- But it weakens what the comparison means, so both sides are now `<=`.
+
+## Z.5 What was checked and found fine
+
+| Item | Confirmed |
 |---|---|
-| 평가 시 정책 입력 | 토큰·자세·나침반·이전행동·목표원핫뿐. 특권 정보 없음 |
-| 성공 판정 | `stopped and distance <= 0.1m`. STOP을 눌러야 성공, 500스텝 소진은 실패 |
-| 목표까지 거리 | `MultiGoalShortestPath` = 모든 관찰 지점 중 최소. habitat-lab과 동일 |
-| 내비메시 | radius 0.18 / height 0.88 / climb 0.2 / slope 45 / static 제외 — **habitat-lab 기본값과 완전히 일치**하며 habitat-lab도 기본적으로 재계산한다 |
-| 학습/평가 장면 | 80 대 20, 겹침 0 |
-| 표현 구성 | `encode.py`와 `evaluate.py`가 같은 식, 같은 basis 파일 |
-| 관찰-행동 정렬 | 재생·평가 모두 행동 전에 관찰 기록 |
-| 손실 마스킹 | 패딩 스텝을 선택 제외(0 곱셈 아님), 유효 스텝 수로 나눔 |
-| 물체 인덱스 | `dataset.py` 한 곳에서 정의하고 평가가 import |
-| 부표본 규칙 | (장면×물체) 그룹별 stride 10 → 7,824궤적 / 1.22M스텝 (논문 7,550 / 1.1M) |
-| 평가 부표본 | 중앙거리 6.09m vs 전체 6.02m, 물체 비율 동일 |
-| `pca.py` | float64 누적, 대칭 고유분해, 내림차순. encode와 evaluate가 같은 basis를 로드 |
-| `attention.py` | 학습·평가에서 import되지 않음 |
+| Policy input at evaluation | only tokens, position, compass, previous action, goal one-hot. No privileged information |
+| Success check | `stopped and distance <= 0.1m`. Success requires pressing STOP; running out the 500 steps is a failure |
+| Distance to the goal | `MultiGoalShortestPath` = minimum over all viewpoints. Same as habitat-lab |
+| Navmesh | radius 0.18 / height 0.88 / climb 0.2 / slope 45 / static objects excluded — **exactly habitat-lab's defaults**, and habitat-lab also recomputes by default |
+| Training / evaluation scenes | 80 vs 20, 0 overlap |
+| Representation assembly | `encode.py` and `evaluate.py` use the same formula and the same basis file |
+| Observation–action alignment | both replay and evaluation record the observation before the action |
+| Loss masking | padding steps are excluded by selection (not multiplication by 0), and the sum is divided by the number of valid steps |
+| Object indices | defined in one place, `dataset.py`, and imported by evaluation |
+| Subsampling rule | stride 10 per (scene×object) group → 7,824 trajectories / 1.22M steps (paper 7,550 / 1.1M) |
+| Evaluation subsample | median distance 6.09 m vs 6.02 m overall; same object proportions |
+| `pca.py` | float64 accumulation, symmetric eigendecomposition, descending order. encode and evaluate load the same basis |
+| `attention.py` | not imported by training or evaluation |
 
 ---
 
-# 부록 Y. 왜 우리 수치가 논문보다 두 배 높은가 (미해결)
+# Appendix Y. Why our numbers are twice the paper's (unresolved)
 
 ```
-논문   PR2L(CoT) 41.9 %   이미지 인코더 11.6 %   격차 3.6배
-우리   CoT       64.3 %*  이미지 인코더 25.2 %   격차 2.6배
-                 * 227/500 잠정치
+paper  PR2L(CoT) 41.9 %   image encoder 11.6 %   ratio 3.6×
+ours   CoT       64.3 %*  image encoder 25.2 %   ratio 2.6×
+                 * provisional, 227/500
 ```
 
-**두 조건이 함께 올랐다는 점이 핵심이다.** 한쪽만 올랐다면 우리 PR2L 구현이 유리하게 틀어진
-것이겠지만, 기준선까지 2.2배 오른 것은 양쪽에 공통으로 작용한 요인을 가리킨다.
+**The key point is that both conditions rose together.** Had only one risen, our PR2L implementation would have gone wrong in its own favour. But the baseline also rose 2.2×, which points to a factor acting on both sides.
 
-## Y.1 배제된 것
+## Y.1 What has been ruled out
 
-| 후보 | 어떻게 배제했는가 |
+| Candidate | How it was ruled out |
 |---|---|
-| 평가 표본이 쉬웠다 | 500개의 중앙 거리 6.09 m, 전체 2,000개는 6.02 m. 물체 비율은 퍼센트 단위까지 동일 |
-| 평가 환경이 관대했다 | 내비메시 설정이 habitat-lab 기본값과 완전히 일치하고, habitat-lab도 기본적으로 재계산한다 |
-| 성공 판정이 느슨했다 | habitat-lab과 362개 위치 대조, 최대 오차 0.000e+00 m, 불일치 0건. STOP을 눌러야 성공 |
-| 학습 장면이 새어 들어갔다 | 학습 80장면과 평가 20장면이 겹치지 않는다 |
-| 정책이 특권 정보를 봤다 | 평가 입력은 토큰·자세·나침반·이전행동·목표원핫뿐 |
-| 논문이 밝힌 제약 때문 | 데이터 10분의 1, 40 epoch, 증강 없음, 궤적 단위 배치 — **우리도 전부 동일하게 따랐다** |
+| The evaluation sample was easy | median distance 6.09 m for the 500, 6.02 m for all 2,000. Object proportions identical to the percent |
+| The evaluation environment was lenient | the navmesh settings match habitat-lab's defaults exactly, and habitat-lab also recomputes by default |
+| The success check was loose | compared with habitat-lab at 362 positions: max error 0.000e+00 m, 0 disagreements. Success requires pressing STOP |
+| Training scenes leaked in | the 80 training scenes and 20 evaluation scenes do not overlap |
+| The policy saw privileged information | evaluation input is only tokens, position, compass, previous action, goal one-hot |
+| Constraints the paper states | a tenth of the data, 40 epochs, no augmentation, trajectory-level batches — **we followed all of them** |
 
-## Y.2 재생 품질 가설 — 처음 생각보다 약하다
+## Y.2 The replay-quality hypothesis — weaker than first thought
 
-내비메시를 재계산하지 않으면 목표 0.1 m 이내 종료율이 7.5 %로 떨어진다. 이것을 근거로 "시연의
-92.5 %가 망가진다"고 서술했는데, **그 읽기는 틀렸다.**
+Without recomputing the navmesh, the rate of ending within 0.1 m of the goal falls to 7.5 %. On that basis we wrote that "92.5 % of the demonstrations are broken". **That reading was wrong.**
 
-| | 배포본 그대로 |
+| | Shipped navmesh |
 |---|---|
-| 전진 한 걸음 정확도 | 79.7 % |
-| 좌회전 / 우회전 | 98.8 % / 99.7 % |
-| 궤적 누적 오차 중앙값 | **0.173 m** |
+| Single forward step accurate | 79.7 % |
+| Turn left / right | 98.8 % / 99.7 % |
+| Median accumulated trajectory error | **0.173 m** |
 
-성공 반경이 0.1 m이므로 **17 cm만 밀려도 무조건 실패로 찍힌다.** 7.5 %는 좁은 관문의 통과율을
-잰 것이지 관찰-행동 대응이 무너졌는지를 잰 것이 아니다. 전진의 80 %와 회전의 99 %가 정확한
-데이터라면 "복도가 보이면 전진"은 대체로 학습된다.
+The success radius is 0.1 m, so **a shift of just 17 cm always counts as failure**.
 
-여전히 한 방향으로 작용하는 요인이지만, **2배 차이를 혼자 설명하기에는 부족하다.**
+- 7.5 % measures how often trajectories pass a narrow gate, not whether the observation–action correspondence broke down.
+- If 80 % of forward steps and 99 % of turns are accurate data, "go forward when you see a corridor" is still mostly learned.
 
-## Y.3 남은 후보
+It is still a factor pushing one way, but **not enough to explain a factor of two on its own**.
 
-**① 정책 세부 구현.** 논문이 밝히지 않은 값을 PIRLNav에서 가져왔다 — LSTM 2048×2층, 부가 입력
-임베딩 32, 어텐션 헤드 1. 논문은 "[43]과 같은 LSTM"이라고만 쓴다. 이 값들이 다르면 성능이
-갈리고, **양쪽 조건에 똑같이 작용**하므로 관측된 모양과 맞는다.
+## Y.3 Remaining candidates
 
-**② 논문 정책이 덜 학습됐을 가능성.** 논문은 학습 정확도를 보고하지 않는다. 우리는 40 epoch에서
-CoT 91.9 %, 이미지 인코더 92.9 %다. 논문이 같은 수준에 닿았는지 알 방법이 없다.
+**(1) Policy implementation details.**
 
-**③ 재생 품질** (Y.2에서 약해진 것).
+- Values the paper does not give were taken from PIRLNav: LSTM 2048×2 layers, side-input embeddings of 32, 1 attention head.
+- The paper says only "the same LSTM as [43]".
+- If these values differ, performance differs, and **it acts equally on both conditions**, which fits the observed pattern.
 
-## Y.4 확정하는 실험
+**(2) The paper's policy may have been undertrained.**
 
-**내비메시 재계산 없이 렌더링한 데이터로 이미지 인코더를 다시 학습한다.**
+- The paper does not report training accuracy.
+- Ours at 40 epochs is 91.9 % for CoT and 92.9 % for the image encoder.
+- There is no way to know whether the paper reached the same level.
 
-- 11.6 % 부근이 나오면 → 재생 품질이 원인, 가설 확정
-- 여전히 20 %대면 → 재생은 원인이 아니고 ①·②로 넘어간다
+**(3) Replay quality** (weakened in Y.2).
 
-어느 쪽이 나오든 알아낼 것이 있다. 비용은 렌더링 12시간 + 학습 7시간 + 평가 1시간.
+## Y.4 The experiment that settles it
+
+**Retrain the image encoder on data rendered without recomputing the navmesh.**
+
+- If it lands near 11.6 % → replay quality is the cause; the hypothesis is confirmed.
+- If it stays in the 20s → replay is not the cause; move on to (1) and (2).
+
+Either outcome teaches something. Cost: 12 hours of rendering + 7 of training + 1 of evaluation.
 
 ---
 
-# 부록 X. 용량 가설과 그 반증 실험 (설계만, 미실행)
+# Appendix X. The capacity hypothesis and an experiment to refute it (design only, not run)
 
-## X.1 가설
+## X.1 Hypothesis
 
-우리 정책이 논문 것보다 커서 성공률이 두 배다. 정보 누출도 구현 오류도 아니고, 같은 데이터·같은
-정보에 **더 큰 망**을 얹었을 뿐이라는 설명이다. 양쪽 조건(CoT와 이미지 인코더)에 똑같이 작용하므로
-관측된 모양 — 둘 다 2.2배 — 과 맞는다.
+Our policy is larger than the paper's, and that is why our success rate is twice as high.
 
-## X.1a "정책 용량"은 사실상 LSTM 폭 하나다 (실측, 2026-08-28)
+- It is neither an information leak nor an implementation error; we simply put a **bigger network** on the same data and the same information.
+- It acts equally on both conditions (CoT and image encoder), which fits the observed pattern: both rose 2.2×.
 
-파라미터를 모듈별로 세어 보면 흔들 곳이 어디인지가 분명해진다.
+## X.1a "Policy capacity" is in effect one number: the LSTM width (measured, 2026-08-28)
 
-```
-memory  (LSTM 2048 x 2층)      59,801,600    75.8%
-summary (Transformer + CLS)     19,038,208    24.1%
-action  (4-way 헤드)                 8,196     0.0%
-side    (자세·나침반·직전행동·목표)      544     0.0%
-────────────────────────────────────────────────
-합계                            78,848,548
-```
-
-**정책의 4분의 3이 LSTM 하나다.** 부가 입력 임베딩은 544개로 반올림하면 0이므로, X.2가 "미확정
-값이 셋"이라 적은 것 중 임베딩 폭(32)은 성공률을 움직일 수 있는 규모가 아니다. S 실행에서 16으로
-줄이는 것은 실험을 단순하게 하려는 것이지 그 자체를 시험하는 것이 아니다.
-
-따라서 이 실험이 실제로 흔드는 변수는 **LSTM 폭과 층수 하나**이고, 판정 기준 ①·②는 그것에 대한
-진술로 읽어야 한다.
-
-## X.2 논문이 밝힌 것과 밝히지 않은 것
-
-**Habitat 정책의 구조를 적은 표도 코드도 없다.** 표 8개 중 Habitat 관련은 Table 3(결과)와
-Table 4(CoT 예시)뿐이고, Table 6·7과 Listing 1은 전부 Minecraft용이다(Table 7의 제목이
-"All policy hyperparameters for all **Minecraft** tasks").
-
-LSTM 언급은 본문 4.2의 한 문장이 전부다.
-
-> "We adopt **the same LSTM-based recurrent architecture used by that work** [Majumdar et al.],
-> but replace the image embeddings with a learned Transformer layer..."
-
-폭도 층수도 없다. 부록 C.2 항목 3이 "hidden states for the RNN portion of our policy"로 순환의
-존재만 재확인한다.
-
-따라서 우리 값은 두 단계를 거슬러 얻은 것이다.
+Counting parameters per module makes clear where there is anything to vary.
 
 ```
-PR2L 논문  "[43]과 같은 LSTM"  →  VC-1 (Majumdar)  →  PIRLNav  →  LSTM 2048 × 2층
+memory  (LSTM 2048 x 2 layers)               59,801,600    75.8%
+summary (Transformer + CLS)                  19,038,208    24.1%
+action  (4-way head)                              8,196     0.0%
+side    (position, compass, prev action, goal)      544     0.0%
+──────────────────────────────────────────────────────────────
+total                                        78,848,548
 ```
 
-**정정 (2026-09-03, VC-1 원문 확인 후).** 이 사슬은 절반만 사실이다. VC-1을 받아 읽은 결과:
+**Three quarters of the policy is the single LSTM.**
 
-* **층수 2는 추적된 값이다.** 부록 A.2가 직접 적는다 — "for use by the policy layers, which is
-  **a 2-layer LSTM for navigation** and a 2-layer GRU for manipulation".
-* **폭 2048은 유추다.** VC-1 전체에 폭이 없다 — `2048`도, hidden size라는 말도 나오지 않는다.
-  그리고 **VC-1은 PIRLNav을 구조의 출처로 인용하지 않는다.** PIRLNav[47]은 ObjectNav의
-  "best prior result"(70.4 %) 수치 출처로 한 번 나올 뿐이고, 데모 데이터는 Habitat-Web[62]을
-  인용한다. 같은 저자군·같은 데이터·같은 과제라 찾아볼 곳으로는 타당했지만, **인용을 따라간
-  것이 아니라 유사 연구에서 가져온 것**이다.
+- The side-input embeddings have 544 parameters, which rounds to 0.
+- So of the "three unsettled values" in X.2, the embedding width (32) is not at a scale that could move the success rate.
+- Reducing it to 16 in run S simplifies the experiment; it does not test that value.
 
-**이것이 용량 실험의 해석을 바꾼다.**
+So the variable this experiment actually varies is **the LSTM width and depth**, and criteria (1) and (2) should be read as statements about that.
+
+## X.2 What the paper states and what it does not
+
+**There is neither a table nor code describing the Habitat policy architecture.**
+
+- Of the 8 tables, only Table 3 (results) and Table 4 (CoT examples) concern Habitat.
+- Tables 6 and 7 and Listing 1 are all for Minecraft (Table 7 is titled "All policy hyperparameters for all **Minecraft** tasks").
+
+The LSTM is mentioned in a single sentence of main text 4.2:
+
+> "We adopt **the same LSTM-based recurrent architecture used by that work** [Majumdar et al.], but replace the image embeddings with a learned Transformer layer..."
+
+Neither width nor depth is given. Appendix C.2 item 3 only reconfirms that recurrence exists: "hidden states for the RNN portion of our policy".
+
+So our values were obtained by tracing back two steps:
 
 ```
-L  2048x2   깊이는 논문 명시값, 폭은 유추
-W  2048x1   VC-1이 명시한 깊이 2를 벗어남
-N   512x2   깊이를 지키고 폭만 줄임        <- 논문 근거에 가장 가까운 축소
-S   512x1   폭·깊이 둘 다 벗어남           <- 판정을 가른 실행
+PR2L paper "the same LSTM as [43]"  →  VC-1 (Majumdar)  →  PIRLNav  →  LSTM 2048 × 2 layers
 ```
 
-**판정을 가른 S가 VC-1이 명시한 2층을 어긴 실행이다.** "논문이 이 크기를 썼을 수 있다"는
-주장에서 S보다 **N(512x2)이 더 옹호 가능한 후보**이며, 그래서 나중에 추가한 W·N 두 실행 중
-N의 값어치가 처음 생각보다 크다.
+**Correction (2026-09-03, after reading the VC-1 original).** This chain is only half true. Reading VC-1 showed:
 
-**정황 하나**: 같은 논문의 Minecraft 정책(Listing 1)에는 순환 층이 아예 없다. 요약 Transformer
-뒤에 `action_fc`가 바로 붙고, Table 7의 MLP는 은닉층 1개 × 128이다. 저자들의 관심이 "표현이
-좋으면 작은 정책으로도 된다"는 데 있으므로, 정책 쪽에 큰 망을 쓰는 경향은 아니라고 읽힌다.
-Habitat은 VC-1 계열을 따른다고 했으니 그대로 옮길 수는 없지만, 우리가 상한을 잡았을 가능성은
-남는다.
+* **The depth of 2 is traced.** Appendix A.2 states it directly — "for use by the policy layers, which is **a 2-layer LSTM for navigation** and a 2-layer GRU for manipulation".
+* **The width of 2048 is an inference.**
+  - VC-1 gives no width anywhere; neither `2048` nor the words "hidden size" appear.
+  - **VC-1 does not cite PIRLNav as the source of its architecture.** PIRLNav [47] appears once, as the source of the "best prior result" on ObjectNav (70.4 %). For the demonstration data, VC-1 cites Habitat-Web [62].
+  - Same authors, same data, same task: it was a reasonable place to look. But **we took the value from a similar work rather than following a citation**.
 
-미확정 값이 셋이고 **셋 다 양쪽 조건에 똑같이 작용한다**: LSTM 폭·층수, 부가 입력 임베딩 폭(32),
-어텐션 헤드 수(이것만 Listing 1의 둘째 인자에서 확인됨).
+**This changes how the capacity experiment is read.**
 
-## X.3 설계
+```
+L  2048x2   depth stated in the paper, width inferred
+W  2048x1   departs from the depth of 2 VC-1 states
+N   512x2   keeps the depth, shrinks only the width   <- the reduction closest to the paper's evidence
+S   512x1   departs on both width and depth           <- the run that decided the verdict
+```
 
-**조건은 이미지 인코더로 한다.** 세 가지 이유다. (1) 그 격차(11.6 → 25.2 %)는 VLM 체크포인트
-변종으로 설명되지 않는 유일한 것이다 — 그 경로는 projector도 언어 모델도 지나지 않는다.
-(2) 토큰이 이미 저장돼 있어 **재인코딩이 필요 없고 정책만 바뀐다.** (3) 데이터가 80 GB라 노드
-페이지 캐시에 들어가 epoch이 빠르다(CoT의 365 GB와 다르다).
+**S, the run that decided the verdict, is the one that breaks VC-1's stated 2 layers.**
 
-| 실행 | LSTM | 부가 임베딩 | 비고 |
+- For the claim "the paper may have used this size", **N (512x2) is a more defensible candidate** than S.
+- So of the two runs added later, W and N, N is worth more than first thought.
+
+**One piece of circumstantial evidence.**
+
+- The same paper's Minecraft policy (Listing 1) has no recurrent layer at all: `action_fc` follows the summary Transformer directly, and Table 7's MLP is 1 hidden layer × 128.
+- The authors' interest is in "a good representation makes a small policy enough", so they do not seem inclined to use large policy networks.
+- Habitat is said to follow the VC-1 line, so this cannot be carried over directly. But it remains possible that we took the upper end.
+
+There are three unsettled values, and **all three act equally on both conditions**:
+
+- the LSTM width and depth;
+- the side-input embedding width (32);
+- the number of attention heads (only this one is confirmed, by the second argument of Listing 1).
+
+## X.3 Design
+
+**Run it on the image-encoder condition**, for three reasons.
+
+1. Its gap (11.6 → 25.2 %) is the only one that a VLM checkpoint variant cannot explain; that path passes through neither the projector nor the language model.
+2. Its tokens are already stored, so **no re-encoding is needed; only the policy changes.**
+3. The data is 80 GB, which fits in the node's page cache, so epochs are fast (unlike CoT's 365 GB).
+
+| Run | LSTM | Side embedding | Note |
 |---|---|---|---|
-| **L** | 2048 × 2층 | 32 | 현재. **25.2 % 이미 있음** |
-| **M** | 1024 × 2층 | 32 | 중간 |
-| **S** | 512 × 1층 | 16 | 어떤 합리적 해석보다도 작음 |
-| **XS** | 순환 없음 | 16 | Listing 1 형태 — 요약에서 행동 직결 |
-| **L′** | 2048 × 2층 | 32 | **L의 재실행, 다른 초기화 시드** |
+| **L** | 2048 × 2 layers | 32 | current. **25.2 % already exists** |
+| **M** | 1024 × 2 layers | 32 | middle |
+| **S** | 512 × 1 layer | 16 | smaller than any reasonable reading |
+| **XS** | no recurrence | 16 | Listing 1 form — summary straight to action |
+| **L′** | 2048 × 2 layers | 32 | **L rerun with a different initialisation seed** |
 
-**L′이 없으면 실험이 성립하지 않는다.** L과 S의 차이가 용량 때문인지 초기화 운 때문인지 가릴
-수 없기 때문이다.
+**Without L′ the experiment does not stand.** Otherwise there is no telling whether a difference between L and S comes from capacity or from initialisation luck.
 
-나머지는 전부 동일하게 둔다 — 같은 데이터, 40 epoch, lr 1e-4, 같은 스케줄, 같은 손실 가중치.
+Everything else is held fixed: same data, 40 epochs, lr 1e-4, same schedule, same loss weights.
 
-## X.4 판정 기준 (실행 전에 못박는다)
-
-```
-① L · M · S 가 서로 ±3 %p 안에 모임
-   → 이 범위에서 용량은 성공률을 좌우하지 않는다
-   → 논문이 어떤 크기를 썼든 11.6 % 를 만들지 못한다. 가설 기각
-
-② S 가 12~16 % 로 떨어짐
-   → 용량이 살아 있는 설명. 격차의 몇 %p 를 덮는지 수치로 나온다
-
-③ |L − L′| 이 |L − S| 만큼 큼
-   → 검정력 부족. 시드를 더 돌리기 전에는 ①·②를 읽을 수 없다
-```
-
-**③을 먼저 확인해야 ①·②가 의미를 갖는다.**
-
-XS는 크게 떨어질 것으로 예상된다 — 탐색 과제에서 과거를 기억하지 못하기 때문이다. 그것 자체가
-유용하다. 순환이 성공률에 얼마나 기여하는지의 하한이 된다.
-
-## X.5 검정력과 비용
-
-500 에피소드의 표준오차는 ±1.9 %p이고, 가르려는 차이(13.6 %p)는 그 7배다. 250 에피소드
-(±2.7 %p)로 줄여도 5배라 충분하다.
+## X.4 Criteria (fixed before running)
 
 ```
-학습  4회 (M, S, XS, L′) × 약 6시간  →  GPU 4장 병렬이면 6시간
-평가  4회 × 500 에피소드 (샤드 분할)  →  약 1시간
-합계  약 7시간
+(1) L, M and S fall within ±3 %p of each other
+    → capacity does not drive success in this range
+    → whatever size the paper used, it cannot produce 11.6 %. Hypothesis rejected
+
+(2) S drops to 12–16 %
+    → capacity is a live explanation, and the number of %p of the gap it covers comes out
+
+(3) |L − L′| is as large as |L − S|
+    → underpowered. (1) and (2) cannot be read before more seeds are run
 ```
 
-**싼 사전 점검**: S를 10 epoch만 돌려 L의 첫 10 epoch과 학습 정확도 궤적을 비교한다(1.5시간).
-바짝 따라가면 이 범위에서 용량이 적합을 제한하지 않는다는 약한 증거다.
+**(3) must be checked first for (1) and (2) to mean anything.**
 
-## X.6 필요한 코드 변경 (약 20줄, 아직 안 함)
+XS is expected to drop a lot, because it cannot remember the past in an exploration task. That is useful in itself: it gives a lower bound on how much recurrence contributes to success.
 
-`policy.py`의 `LSTM_HIDDEN`, `LSTM_LAYERS`, `SIDE_EMBED_DIM`이 모듈 상수다. 생성자 인자와 CLI
-플래그로 빼고 **체크포인트에 저장해야 한다** — `evaluate.py`가 체크포인트에서 정책을 재구성하므로,
-저장하지 않으면 평가가 다른 크기로 만들어 가중치 적재에서 실패한다.
+## X.5 Power and cost
+
+The standard error at 500 episodes is ±1.9 %p, and the difference to resolve (13.6 %p) is 7 times that. Cutting to 250 episodes (±2.7 %p) still leaves 5 times, which is enough.
+
+```
+training    4 runs (M, S, XS, L′) × about 6 h  →  6 h on 4 GPUs in parallel
+evaluation  4 runs × 500 episodes (sharded)    →  about 1 h
+total       about 7 h
+```
+
+**A cheap pre-check.** Run S for only 10 epochs and compare its training-accuracy trajectory with L's first 10 epochs (1.5 hours). If it tracks closely, that is weak evidence that capacity does not limit fitting in this range.
+
+## X.6 Code changes needed (about 20 lines, not yet done)
+
+`LSTM_HIDDEN`, `LSTM_LAYERS` and `SIDE_EMBED_DIM` in `policy.py` are module constants.
+
+- They must become constructor arguments and CLI flags, and **must be saved in the checkpoint**.
+- `evaluate.py` rebuilds the policy from the checkpoint. Without the saved values, evaluation would build a different size and fail to load the weights.
 
 ```python
 payload = {..., "lstm_hidden": ..., "lstm_layers": ..., "side_dim": ...}
 ```
 
-## X.7 인정해야 할 교란
+## X.7 A confound to acknowledge
 
-작은 망에는 다른 학습률이 최적일 수 있고, 학습률을 고정하면 S가 불리해진다. 다만 시험하는 명제가
-**"논문이 같은 레시피로 작은 망을 썼다면"** 이므로 레시피 고정이 맞다. ②가 나왔을 때만 "용량인가
-학습률인가"를 다시 갈라내면 된다.
+A smaller network may have a different optimal learning rate, and fixing the learning rate disadvantages S.
+
+- But the proposition under test is **"if the paper had used a small network with the same recipe"**, so fixing the recipe is right.
+- Only if (2) comes out do we need to separate "capacity or learning rate?".
 
 ---
 
-# 부록 W. 우리 결과의 타당성 검증 (설계만, 미실행)
+# Appendix W. Validating our results (design only, not run)
 
-부록 X·Y가 "왜 논문과 다른가"를 묻는다면, 여기는 다른 질문이다 — **"우리 구현에 잘못된 것이
-없고, 정책이 같은 조건에서 길찾기를 잘할 뿐"임을 어떻게 보이는가.**
+Appendices X and Y ask "why do we differ from the paper?". This appendix asks a different question: **how do we show that nothing in our implementation is wrong, and the policy simply navigates well under the same conditions?**
 
-지금까지의 검증은 대부분 **우리 코드가 우리 코드를 검사**하는 형태였다. 성공 판정을 habitat-lab과
-대조했지만 그것은 거리 계산 하나였고, 롤아웃 루프·자세 복원·에피소드 종료·배치 처리는 전부 우리
-것이다. 아래는 그 사슬을 바깥에서 끊어 보는 시험들이며, **통과를 확인하는 것이 아니라 반증을
-시도하는 형태**로 설계했다. 판정 기준은 실행 전에 못박는다.
+So far, most of the checks have been **our code checking our code**.
 
-## W.1 실험 1-A — habitat-lab 환경 안에서 정책을 돌린다 ★ 최우선
+- The success check was compared with habitat-lab, but that covered only the distance computation.
+- The rollout loop, pose restoration, episode termination and batching are all ours.
 
-`evaluate.py`를 쓰지 않고 habitat-lab의 `Env`로 같은 정책을 굴린다.
+Below are tests that break that chain from outside. They are **designed as attempts to refute, not to confirm a pass**, and their criteria are fixed before running.
 
-```
-habitat-lab 이 제공                  우리가 제공
-관찰 (rgb, gps, compass, objectgoal)  VLM 인코딩 + 정책 forward
-에피소드 진행·종료                     행동 하나
-성공 판정 (Success measure)
-```
+## W.1 Experiment 1-A — run the policy inside habitat-lab's environment ★ top priority
 
-우리 코드에서 남는 것은 **표현을 만들고 행동을 고르는 부분뿐**이고 나머지는 표준 구현이 된다.
-
-**판정 (2026-08-28 고침)**: 검증 **2,000 에피소드 전부**에서 두 루프의 성공률이 **±3 %p 안**.
-
-원래 기준은 "같은 100 에피소드에서 ±3 %p"였고 **틀렸다.** 에피소드를 짝지어 비교할 수 있다고
-전제했는데, 폐루프에서는 성립하지 않는다. 진단(V.9)이 보인 대로 두 루프는 같은 입력을 주고도
-어느 스텝에서 로짓이 1e-4 어긋나면 argmax가 뒤집히고, 그 순간부터 에이전트가 다른 곳으로 가서
-관측이 전부 달라진다. 6 에피소드 예비 실행에서 380 대 202 스텝, 500 대 117 스텝이 나온 것이
-그 결과다. **개별 에피소드의 성공/실패가 일치하기를 요구하는 것은 원리적으로 불가능한 요구였다.**
-
-성립하는 진술은 이것이다 — 정책이 같고 환경이 같다면, 경로가 각기 달라도 **성공률의 기댓값은
-같아야 한다.** 다르면 그 차이가 루프의 편향이다.
-
-짝지음의 이득이 사라지므로 표본 수가 그만큼 더 필요하다.
+Roll out the same policy with habitat-lab's `Env`, without `evaluate.py`.
 
 ```
-n=100    ±4.3 %p   기준 ±3 %p보다 커서 통과·실패를 가르지 못한다
+habitat-lab provides                         we provide
+observations (rgb, gps, compass, objectgoal) VLM encoding + policy forward
+episode progress and termination             one action
+success check (Success measure)
+```
+
+All that remains of our code is **the part that builds the representation and chooses the action**; the rest becomes the standard implementation.
+
+**Criterion (revised 2026-08-28).** The two loops' success rates agree **within ±3 %p** over **all 2,000** validation episodes.
+
+The original criterion was "within ±3 %p on the same 100 episodes", and **it was wrong**.
+
+- It assumed episodes could be compared in pairs, which does not hold in a closed loop.
+- As the diagnosis (V.9) showed, given the same input, a 1e-4 logit difference at some step flips the argmax. From that moment the agent goes somewhere else and every observation differs.
+- That is what produced 380 vs 202 steps and 500 vs 117 steps in the 6-episode preliminary run.
+- **Requiring individual episodes to agree on success or failure was impossible in principle.**
+
+The statement that does hold: if the policy and the environment are the same, then even if the paths all differ, **the expected success rate must be the same**. A difference is a bias in the loop.
+
+Without pairing, more samples are needed:
+
+```
+n=100    ±4.3 %p   larger than the ±3 %p criterion, so it cannot decide pass or fail
 n=500    ±1.9 %p
 n=2000   ±1.0 %p
 ```
 
-또한 조건은 **이미지 인코더**로 한다. habitat-lab은 에피소드를 하나씩 넘기므로 CoT로 하면
-배치 구성이 우리 루프와 다를 수밖에 없고, 3-A가 보인 표집 갈림이 비교 대상 수치 안으로 들어온다.
-이미지 인코더는 생성이 없어 그 교란이 없으며, 검사 대상(롤아웃·종료·채점)은 조건과 무관하게
-공유하는 코드다.
+The condition is the **image encoder**.
 
-**비용**: 래퍼 약 200줄(작성 완료) + 2,000 에피소드 실행. **통과하면 "평가가 관대해서 높다"는
-반론이 이 프로젝트의 모든 수치에 대해 한 번에 닫힌다.**
+- habitat-lab hands over episodes one at a time. With CoT, the batch composition would necessarily differ from our loop, and the sampling divergence shown by 3-A would enter the compared numbers.
+- The image encoder has no generation, so it has no such confound.
+- What is under test (rollout, termination, scoring) is shared code regardless of condition.
 
-## W.2 실험 1-B — 무작위 행동 정책
+**Cost**: a wrapper of about 200 lines (written) + a 2,000-episode run. **If it passes, the objection "it is high because the evaluation is lenient" is closed at once for every number in this project.**
 
-학습 없이 네 행동을 균등 추출하는 정책으로 500 에피소드를 굴린다.
+## W.2 Experiment 1-B — a random-action policy
 
-**판정**: **1 % 미만.** 3 %를 넘으면 과제나 채점이 느슨하다는 뜻이다.
+Roll out 500 episodes with an untrained policy that draws the four actions uniformly.
 
-**비용**: 30분, GPU 거의 불필요.
+**Criterion**: **below 1 %**. Above 3 % would mean the task or the scoring is loose.
 
-## W.3 실험 1-C — 결정론과 배치 등가성
+**Cost**: 30 minutes, almost no GPU.
 
-(가) 같은 평가를 두 번 돌려 **에피소드별 성공 여부가 완전히 동일**한지, (나) `--parallel 1`과
-`--parallel 8`이 **같은 성공 집합**을 내는지 본다.
+## W.3 Experiment 1-C — determinism and batch equivalence
 
-**판정**: 완전 일치. 한 건이라도 다르면 시뮬레이터 공유(에피소드가 번갈아 자세를 넣었다 빼는 것)에
-문제가 있다. habitat 이 결정론적이라는 전제(부록 C.1) 위에 세운 설계이므로 그 전제를 직접 시험하는
-것이다.
+(a) Run the same evaluation twice and check that **per-episode success is exactly identical**. (b) Check that `--parallel 1` and `--parallel 8` give **the same set of successes**.
 
-**비용**: 1.5시간.
+**Criterion**: exact agreement.
 
-## W.4 실험 2-A — 시각 정보를 뒤섞는다 ★
+- A single difference would mean a problem with simulator sharing (episodes taking turns setting and restoring poses).
+- The design rests on the premise that habitat is deterministic (Appendix C.1), so this tests that premise directly.
 
-평가 중 **에피소드 A의 정책에 에피소드 B의 프레임**을 넣는다. 자세·나침반·이전행동·목표는 그대로
-둔다.
+**Cost**: 1.5 hours.
 
-**판정**: 시각을 뒤섞은 성공률이 **토큰 0 바닥과 같아야 한다.** 그보다 뚜렷하게 높으면 정책이
-시각을 내용이 아니라 부수 신호(토큰 개수, 길이 따위)로 쓰고 있다는 뜻이다.
+## W.4 Experiment 2-A — scramble the visual input ★
 
-**비용**: 코드 5줄 + 1시간. **싸고 결정적이다.**
+During evaluation, feed **episode B's frames to the policy running episode A**. Leave position, compass, previous action and goal as they are.
 
-## W.5 실험 2-B — 부가 입력을 하나씩 끊는다
+**Criterion**: success with scrambled vision **must equal the zero-token floor**. If it is clearly higher, the policy uses vision not for its content but for incidental signals (token count, length and the like).
 
-평가에서 gps / compass / 이전행동 / 목표원핫을 각각 0으로 만들고 성공률을 본다.
+**Cost**: 5 lines of code + 1 hour. **Cheap and decisive.**
 
-**판정**: **목표원핫을 끊었을 때 반드시 크게 떨어져야 한다.** 안 떨어지면 정책이 목표를 보지 않는
-것이고, "지정된 물체를 찾는다"는 주장 자체가 성립하지 않는다.
+## W.5 Experiment 2-B — cut the side inputs one at a time
 
-**비용**: 4회 × 1시간, 병렬 가능.
+During evaluation, set gps / compass / previous action / goal one-hot to zero, one at a time, and look at success.
 
-## W.6 실험 3-A — 학습 표현과 평가 표현의 동일성 ★
+**Criterion**: **cutting the goal one-hot must cause a large drop.** If it does not, the policy is not looking at the goal, and the claim "it finds the specified object" does not hold.
 
-학습 집합의 궤적 하나를 **`evaluate.py`의 경로로 다시 인코딩**해 저장된 토큰과 비교한다.
+**Cost**: 4 runs × 1 hour, parallelisable.
 
-**판정**: float16 반올림 범위 안에서 일치. 어긋나는 지점이 두 경로가 갈라진 곳이다.
+## W.6 Experiment 3-A — training and evaluation representations are identical ★
 
-**이 하나가 인코딩·PCA·저장 형식을 한꺼번에 검사한다.** 앞서 찾은 float16(학습)/float32(평가)
-불일치(부록 Z.2)의 크기도 여기서 정량화된다.
+**Re-encode one training trajectory through `evaluate.py`'s path** and compare with the stored tokens.
 
-**비용**: 30분.
+**Criterion**: agreement within float16 rounding. Where they disagree is where the two paths diverge.
 
-## W.7 실험 5-A — 두 조건의 학습 집합이 문자 그대로 같은가
+**This single test checks encoding, PCA and the storage format at once.** It also quantifies the float16 (training) / float32 (evaluation) mismatch found earlier (Appendix Z.2).
 
-두 조건의 **에피소드 id 집합이 완전히 일치**하는지 대조한다. 중복 261건 사고(부록 Z 이전) 이후
-스텝 수는 맞췄지만 **id 집합 자체를 대조한 적은 없다.**
+**Cost**: 30 minutes.
 
-**비용**: 5분.
+## W.7 Experiment 5-A — are the two conditions' training sets literally the same?
 
-## W.8 실험 5-B — 정책 파라미터 수가 입력 투영만 빼고 같은가
+Check that the two conditions' **sets of episode ids match exactly**. After the 261-duplicate incident (before Appendix Z) the step counts were matched, but **the id sets themselves were never compared**.
+
+**Cost**: 5 minutes.
+
+## W.8 Experiment 5-B — are the policy parameter counts the same apart from the input projection?
 
 ```
-CoT            Linear(2048, 1024) + 나머지
-이미지 인코더    Linear(2176, 1024) + 나머지
+CoT             Linear(2048, 1024) + the rest
+image encoder   Linear(2176, 1024) + the rest
 ```
 
-**판정**: 차이가 정확히 `(2176 − 2048) × 1024 = 131,072`개.
+**Criterion**: the difference is exactly `(2176 − 2048) × 1024 = 131,072`.
 
-**비용**: 2분.
+**Cost**: 2 minutes.
 
-## W.9 우선순위
+## W.9 Priority
 
-| | 실험 | 무엇을 무너뜨리려 하나 | 비용 |
+| | Experiment | What it tries to break | Cost |
 |---|---|---|---|
-| ★1 | 1-A habitat-lab 환경 | "평가 루프가 관대하다" | 래퍼 100줄 + 2h |
-| ★2 | 2-A 시각 뒤섞기 | "시각을 안 쓰고 성공한다" | 5줄 + 1h |
-| ★3 | 3-A 표현 동일성 | "학습과 평가가 다른 걸 본다" | 30분 |
-| 4 | 1-B 무작위 정책 | "과제가 느슨하다" | 30분 |
-| 5 | 2-B 부가 입력 절단 | "목표를 안 본다" | 4h (병렬) |
-| 6 | 5-A·5-B 조건 동일성 | "비교가 불공정하다" | 10분 |
-| 7 | 1-C 결정론·배치 | "평가가 불안정하다" | 1.5h |
+| ★1 | 1-A habitat-lab environment | "the evaluation loop is lenient" | 100-line wrapper + 2h |
+| ★2 | 2-A scrambled vision | "it succeeds without using vision" | 5 lines + 1h |
+| ★3 | 3-A representation identity | "training and evaluation see different things" | 30 min |
+| 4 | 1-B random policy | "the task is loose" | 30 min |
+| 5 | 2-B cutting side inputs | "it ignores the goal" | 4h (parallel) |
+| 6 | 5-A, 5-B condition identity | "the comparison is unfair" | 10 min |
+| 7 | 1-C determinism and batching | "the evaluation is unstable" | 1.5h |
 
-**상위 3개(약 4시간)가 주장의 대부분을 지탱한다.** 5-A·5-B는 10분이라 언제든 끼워 넣을 수 있다.
+**The top three (about 4 hours) carry most of the claim.** 5-A and 5-B take 10 minutes and can be slotted in at any time.
 
-**실행 순서는 토큰 0 대조군 결과를 본 뒤에 정한다** — 2-A의 판정 기준이 그 바닥값이기 때문이다.
+**The order is decided after seeing the zero-token control**, because 2-A's criterion is that floor value.
 
 ---
 
-# 부록 V. 부록 W의 실행 결과 (2026-08-26)
+# Appendix V. Results of the Appendix W experiments (2026-08-26)
 
-설계는 부록 W에 있다. 여기에는 **실제로 돌린 것과 나온 수치**만 적는다.
+The design is in Appendix W. Only **what was actually run and the numbers it produced** are recorded here.
 
-## V.0 실행 순서를 W.9에서 바꿨다 — 이유
+## V.0 The order was changed from W.9 — why
 
-W.9는 1-A를 ★1로 뒀으나, 착수 시점에 **BOS 수정(Z.1)이 이미 코드에 들어가 있고 저장된 임베딩과
-체크포인트는 전부 수정 전 것**이라는 제약이 드러났다. VLM 인코딩을 하는 실험(1-A·2-A·2-B·3-A)을
-그대로 돌리면 수정된 표현을 수정 전 정책에 먹이게 되어, 결과가 나빠져도 원인이 갈리지 않는다.
-Z.1이 "중간 상태를 만들지 말라"고 적어둔 상황 그대로다.
+W.9 put 1-A at ★1. When work started, a constraint surfaced:
 
-되돌리지도 재인코딩(21시간)하지도 않고 **스위치를 넣었다.**
+- **the BOS fix (Z.1) was already in the code**;
+- **every stored embedding and checkpoint predated the fix**.
+
+Running the experiments that do VLM encoding (1-A, 2-A, 2-B, 3-A) as they were would feed the fixed representation to a pre-fix policy. If the results got worse, the cause could not be separated. That is exactly the situation Z.1 warns about: "do not create an in-between state".
+
+Rather than reverting or re-encoding (21 hours), **we added a switch**:
 
 ```python
 # vlm_features.py
 LEGACY_BOS = os.environ.get("PR2L_LEGACY_BOS", "") == "1"
 ```
 
-기본값은 수정본이고, 켰을 때만 옛 자르기가 나온다. 이로써 (1) 검증 실험은 체크포인트가 실제로
-학습한 분포 위에서 돌고, (2) 두 버전의 차이를 따로 잴 수 있다.
+The default is the fixed version; only when the switch is on does the old slicing come back. This gives two things:
 
-바꾼 순서: **5-A·5-B → 3-A → 1-B → (토큰 0) → 2-A → 1-A → 2-B·1-C.**
-3-A를 올린 것은 그것이 스위치의 정확성까지 함께 검사하기 때문이고, 1-A를 내린 것은 유일하게
-새 코드 100줄이 필요해 앞의 결과에 따라 설계가 달라지기 때문이다. 중요도 순서는 그대로다.
+1. the validation experiments run on the distribution the checkpoints were actually trained on;
+2. the difference between the two versions can be measured separately.
 
-## V.1 5-A·5-B 통과 (`validate_conditions.py`)
+The new order: **5-A, 5-B → 3-A → 1-B → (zero tokens) → 2-A → 1-A → 2-B, 1-C.**
 
-```
-5-A  CoT   궤적 7824 | 고유 7824 | 스텝 1,219,318
-     이미지 궤적 7824 | 고유 7824 | 스텝 1,219,318
-     차집합 0 / 0 | 공통 7824건 중 길이 불일치 0                       통과
+- 3-A moved up because it also checks that the switch is correct.
+- 1-A moved down because it alone needs 100 lines of new code, so its design depends on the earlier results.
+- The order of importance is unchanged.
 
-5-B  폭 2048 → 78,717,476 | 폭 2176 → 78,848,548
-     모양이 다른 텐서 1개: summary.project.weight (1024,2048) vs (1024,2176)
-     차이 131,072 = (2176-2048) x 1024                                통과
-```
-
-중복 261건 사고 이후 스텝 총합은 맞췄지만 **id 집합을 대조한 적은 없었다.** 실제로 한 건도
-어긋나지 않았고 길이까지 같으므로 두 조건은 같은 재생을 봤다. 5-B는 파라미터 수만이 아니라
-이름 집합과 텐서별 모양을 전부 대조했다 — 수가 맞아도 두 군데가 상쇄됐을 수 있기 때문이다.
-
-## V.2 1-B 통과 — 무작위 정책 0.0 %
+## V.1 5-A and 5-B pass (`validate_conditions.py`)
 
 ```
-500 에피소드  성공률 0.0%  SPL 0.000  자발적 정지 100.0%  (134초)
-물체 6종 전부 0.0% | 거리 구간 3개 전부 0.0%
+5-A  CoT    trajectories 7824 | unique 7824 | steps 1,219,318
+     image  trajectories 7824 | unique 7824 | steps 1,219,318
+     set differences 0 / 0 | of 7824 shared, 0 differ in length       pass
+
+5-B  width 2048 → 78,717,476 | width 2176 → 78,848,548
+     1 tensor differs in shape: summary.project.weight (1024,2048) vs (1024,2176)
+     difference 131,072 = (2176-2048) x 1024                          pass
 ```
 
-판정 기준 1 % 미만을 크게 통과했다. 균등 추출이면 매 스텝 1/4로 STOP이라 평균 4스텝에 멈추므로,
-이 대조군이 실제로 묻는 것은 **"출발 근처에서 멈추면 성공하는가"** 이고 500번 모두 아니오였다.
-검증 집합의 최소 출발 거리 구간이 2–4 m이니 당연하지만, 확인해야 확인된 것이다.
+After the 261-duplicate incident the step totals had been matched, but **the id sets had never been compared**.
 
-체크포인트는 읽지 않는다(`evaluate.py --random-actions`). 학습된 산출물이 있어야만 성립하는
-바닥값은 바닥값이 아니다.
+- In fact not one differs, and even the lengths match, so the two conditions saw the same replays.
+- 5-B compared not only the parameter count but the full set of names and every tensor's shape, because matching counts could hide two differences that cancel.
 
-## V.3 3-A — 사슬은 결백, 그러나 배치 독립성 주장은 반증됐다
+## V.2 1-B passes — the random policy scores 0.0 %
 
-처음 돌린 판(작업 10754)은 저장분과 재인코딩을 통째로 비교해 12개 중 4개가 어긋났고, 그것이
-사슬의 결함인지 표집의 흔들림인지 갈리지 않았다. 토큰 열이 `[풀링 시각 16][질문 18][생성 32~48]`
-이고 **앞의 34개는 표집이 닿지 않으므로**, 비교를 넷으로 쪼개 다시 돌렸다(작업 10756).
+```
+500 episodes  success 0.0%  SPL 0.000  stopped by itself 100.0%  (134 s)
+all 6 objects 0.0% | all 3 distance bins 0.0%
+```
 
-| | 무엇을 비교했나 | 결과 |
+It passes the below-1 % criterion by a wide margin.
+
+- With uniform draws, STOP comes with probability 1/4 at every step, so the agent stops after 4 steps on average.
+- What this control really asks is **"does stopping near the start succeed?"**, and the answer was no all 500 times.
+- The smallest starting-distance bin of the validation set is 2–4 m, so this is expected, but it is only confirmed once checked.
+
+No checkpoint is read (`evaluate.py --random-actions`). A floor that only holds when a trained artifact exists is not a floor.
+
+## V.3 3-A — the chain is clean, but the batch-independence claim is refuted
+
+The first run (job 10754) compared the stored and re-encoded tokens as a whole, and 4 of 12 disagreed.
+
+- It could not be told whether that was a defect in the chain or sampling noise.
+- The token sequence is `[16 pooled visual][18 question][32–48 generated]`, and **sampling cannot touch the first 34**.
+- So the comparison was split into four parts and rerun (job 10756).
+
+| | What was compared | Result |
 |---|---|---|
-| (가) | 저장분 vs 재인코딩, **결정적 블록만** | 모양 12/12 일치, 코사인 ≥ 0.99973, 최대 상대 2.57e-02 |
-| (나) | 저장분 vs 재인코딩, 전체 열 | 모양 9/12, 생성 길이가 달라진 것 3건 |
-| (다) | **같은 배치로 두 번** | **상대 0.00e+00, 12/12 완전 일치** |
-| (라) | 배치 4개 vs 한 장씩 | 모양 8/12, 생성이 갈린 것 4건, 나머지도 ~1e-3 이동 |
+| (a) | stored vs re-encoded, **deterministic block only** | shapes 12/12 agree, cosine ≥ 0.99973, max relative 2.57e-02 |
+| (b) | stored vs re-encoded, whole sequence | shapes 9/12; 3 with a different generation length |
+| (c) | **the same batch twice** | **relative 0.00e+00, 12/12 identical** |
+| (d) | batch of 4 vs one at a time | shapes 8/12; 4 generations diverged, the rest also moved by ~1e-3 |
 
-**(다)가 핵심이다.** 배치가 같으면 파이프라인은 비트 단위로 재현된다. 우리 코드에 순서 의존이나
-초기화되지 않은 상태 같은 흔들림은 없다.
+**(c) is the key.** With the same batch, the pipeline reproduces bit for bit. Our code has no wobble such as order dependence or uninitialised state.
 
-**(라)가 원인을 확정한다.** 배치 구성을 바꾸면 갈린다. 난수열 자체는 프레임별 생성기라 배치와
-무관하지만, **그 난수가 겨루는 로짓이 무관하지 않다** — 배치 모양이 다른 커널을 고르고, 반정밀도
-결과가 끝자리에서 움직이고, 확률 경계 근처에 있던 토큰이 반대쪽으로 떨어지면 그 뒤가 전부 갈린다.
+**(d) settles the cause: changing the batch composition makes the outputs diverge.**
 
-따라서 (나)의 불일치는 사슬의 결함이 아니라 표집의 흔들림이다. (가)에서 결정적 블록이 12/12
-모양이 맞고 코사인이 0.9997 아래로 내려가지 않는 것이 그것을 뒷받침한다 — 이미지 변환·층
-슬라이스·풀링·PCA 기저·저장 dtype이 두 경로에서 같은 것을 만든다.
+- The random sequence itself is batch-independent, since each frame has its own generator. **But the logits those random draws compete against are not.**
+- A different batch shape selects different kernels, and half-precision results move in the last digit.
+- When a token near a probability boundary falls the other way, everything after it diverges.
 
-**단, (가)는 사전에 못박은 5e-3 기준을 2건에서 넘겼고 그건 통과가 아니다.** 기준을 세울 때
-float16 저장의 반올림만 셈에 넣고 **반정밀도 순전파가 배치 모양에 민감하다는 것을 빼먹었다.**
-(라)가 그 크기를 따로 재 주는데 1e-3~3.6e-3이고, 여기에 저장 반올림이 얹히면 2.57e-02가 나올 수
-있다. 기준이 잘못 세워진 것이지 결과가 기준을 통과한 것이 아니므로, 재기준을 세워 다시 돌리기
-전까지 3-A는 **"구조는 검증됐고 수치 기준은 미달"** 로 남긴다.
+So the disagreement in (b) is sampling noise, not a defect in the chain. (a) supports this.
 
-**성공률에 주는 영향은 없다.** 논문이 temperature 0.4로 표집하라 했으므로 한 프레임의 표현은
-애초에 확률변수다. 학습은 한 추출을, 평가는 같은 분포의 다른 추출을 받으며 어느 쪽으로도 유리하지
-않다. 오히려 불일치는 성능을 낮추는 방향이다.
+- The deterministic block has 12/12 matching shapes, and its cosine never drops below 0.9997.
+- So the image transform, layer slice, pooling, PCA basis and stored dtype produce the same thing on both paths.
 
-**`vlm_features.py`의 문서를 고쳤다.** "프레임마다 자기 생성기에서 뽑으므로 작업을 어떻게 나누든
-답이 같다"는 문장은 반증됐다. 난수열이 배치와 무관하다는 것까지만 참이다.
+**But (a) exceeded the 5e-3 threshold fixed in advance in 2 cases, and that is not a pass.**
 
-## V.4 Z.1 정량화 — BOS 수정은 표현을 크게 바꾼다
+- When the threshold was set, only the rounding from float16 storage was counted. **We left out that the half-precision forward pass is sensitive to batch shape.**
+- (d) measures that separately: 1e-3 to 3.6e-3. With storage rounding on top, 2.57e-02 is possible.
+- The threshold was set wrongly; the result did not pass it.
+- Until a new threshold is set and the test rerun, 3-A stands as **"structure verified, numeric criterion not met"**.
 
-같은 프레임·같은 시드로 legacy와 수정본을 인코딩해 **결정적 블록만** 비교했다.
+**There is no effect on the success rate.**
 
-```
-코사인  0.718 ~ 0.795  (12 프레임, 최소 0.718290)
-```
+- The paper says to sample at temperature 0.4, so the representation of a frame is a random variable to begin with.
+- Training receives one draw and evaluation another draw from the same distribution; neither side is favoured.
+- If anything, the mismatch pushes performance down.
 
-구조로 설명된다. 결정적 블록 34~37행 중 질문 17행은 두 버전이 공유하고, **풀링 시각 16행 전부와
-경계 1행이 달라진다.** 즉 절반이 바뀐다. 전체 열(생성 포함) 기준으로는 약 20 %가 바뀌어 코사인
-0.82가 나온다.
+**The documentation in `vlm_features.py` was corrected.** The sentence "each frame draws from its own generator, so the answer is the same however the work is split" is refuted. Only "the random sequence is batch-independent" is true.
 
-**재인코딩(13h) + 재학습(7h) + 재평가(1h)의 근거로 삼을 수치는 이것이다.** 코사인 0.72는 무시할
-크기가 아니다. 다만 방향은 여전히 성능을 **낮추는** 쪽이므로(공간적으로 이웃하지 않는 패치를
-평균한다), 우리 성공률이 논문보다 높은 이유의 후보는 아니다.
+## V.4 Quantifying Z.1 — the BOS fix changes the representation a lot
 
-## V.5 아직 안 한 것
-
-2-A(시각 뒤섞기)는 토큰 0 바닥값을 기다린다. **판정 기준은 손봐야 한다** — 토큰 0 학습이 17
-epoch까지 정지를 0.1~0.3 %로만 예측하고 있어 바닥이 구조적으로 0 %가 될 공산이 크고, 그러면
-"뒤섞기 ≈ 바닥"이 거의 자동으로 참이 되어 시험이 무력해진다. 성공률 대신 **최종 측지거리 분포**를
-주 지표로 쓴다.
-
-1-A·2-B·1-C는 그 뒤다. 1-A는 legacy 스위치를 켜고 돌려야 한다.
-
-## V.6 토큰 0 대조군 — 바닥은 3.4 %다 (2026-08-26)
+The same frames with the same seeds were encoded with the legacy and fixed versions, comparing **the deterministic block only**.
 
 ```
-500 에피소드  성공률 3.4%  SPL 0.015  자발적 정지 23.2%
+cosine  0.718 to 0.795  (12 frames, minimum 0.718290)
+```
 
-물체별                      출발 거리별
-  chair       9.3%           2-4 m   111개   12.6%
-  plant       4.8%           4-6 m   133개    2.3%
-  sofa        4.3%           6+  m   256개    0.0%
+The structure explains it.
+
+- Of the 34–37 rows of the deterministic block, the 17 question rows are shared by both versions.
+- **All 16 pooled visual rows and 1 boundary row change.** So half of the block changes.
+- Over the whole sequence (generation included), about 20 % changes, giving a cosine of 0.82.
+
+**This is the number to justify re-encoding (13h) + retraining (7h) + re-evaluation (1h).**
+
+- A cosine of 0.72 is not negligible.
+- But the direction still **lowers** performance (it averages patches that are not spatial neighbours).
+- So it is not a candidate for why our success rate is above the paper's.
+
+## V.5 Not yet done
+
+2-A (scrambled vision) waits for the zero-token floor. **Its criterion needs adjusting.**
+
+- At epoch 17 the zero-token training predicts stop only 0.1–0.3 % of the time, so the floor is likely to be structurally 0 %.
+- Then "scrambled ≈ floor" would be true almost automatically, and the test would be powerless.
+- We use **the distribution of final geodesic distances** as the main measure instead of success.
+
+1-A, 2-B and 1-C come after that. 1-A must be run with the legacy switch on.
+
+## V.6 The zero-token control — the floor is 3.4 % (2026-08-26)
+
+```
+500 episodes  success 3.4%  SPL 0.015  stopped by itself 23.2%
+
+by object                    by starting distance
+  chair       9.3%           2-4 m   111 episodes   12.6%
+  plant       4.8%           4-6 m   133 episodes    2.3%
+  sofa        4.3%           6+  m   256 episodes    0.0%
   bed         1.9%
   toilet      0.0%
   tv_monitor  0.0%
 ```
 
-**학습 중의 예측이 틀렸다.** 19 epoch 시점에 정지 예측이 0.8 %인 것을 보고 "40 epoch까지 사실상
-0이라 성공률이 구조적으로 0 %가 된다"고 적었으나, 남은 20 epoch에서 정지가 더 올라와 자발적
-정지 23.2 %가 됐다. 정지 비율의 초기 기울기로 최종값을 추정한 것이 무리였다.
+**The prediction made during training was wrong.**
 
-**3.4 %의 출처는 거리다.** 2–4 m에서 12.6 %, 6 m 이상에서 정확히 0.0 %. 시각이 없으면 방향을
-정할 근거가 없어 헤매다 가끔 멈추는데, 목표가 가까우면 우연히 반경 안에서 멈출 수 있고 멀면
-한 번도 되지 않는다. 물체별도 같다 — 의자 9.3 %(집 안 어디에나 있음) 대 변기·TV 0.0 %(특정
-방에만 있음).
+- Seeing stop predicted 0.8 % of the time at epoch 19, we wrote: "by epoch 40 it will be effectively 0, so success will be structurally 0 %".
+- But stopping rose further over the remaining 20 epochs, reaching 23.2 % self-stops.
+- Extrapolating the final value from the early slope of the stop rate was a stretch.
 
-**네 지점이 정렬됐다.**
+**The 3.4 % comes from distance**: 12.6 % at 2–4 m, exactly 0.0 % at 6 m or more.
 
-```
-무작위 행동     0.0 %   과제 자체의 바닥
-토큰 0          3.4 %   자세·나침반·직전행동·목표만 준 경우
-이미지 인코더   25.2 %
-PR2L (CoT)     60.2 %
-```
+- Without vision there is nothing to choose a direction by, so the agent wanders and occasionally stops.
+- If the goal is close it may stop inside the radius by chance; if far, it never does.
+- The objects show the same thing: chair 9.3 % (found anywhere in a house) vs toilet and TV 0.0 % (only in particular rooms).
 
-CoT와 토큰 0의 차이 **56.8 %p가 VLM 표현이 벌어들이는 몫**이다. 부가 입력만으로는 3.4 %에
-그치므로 "성공률이 표현이 아니라 자세·나침반에서 나온다"는 반론은 닫힌다.
-
-**2-A의 판정 기준을 확정한다.** 앞서 바닥이 0 %로 눌릴 것을 우려해 측지거리를 주 지표로 쓰자고
-했으나 그럴 필요가 없어졌다. 시각을 뒤섞은 정책이
-
-- **3.4 % 근처이고 거리 프로파일(12.6 / 2.3 / 0.0)도 닮으면** → 통과
-- **그보다 뚜렷이 높으면** → 정책이 시각을 내용이 아니라 부수 신호(토큰 개수 따위)로 쓰는 것
-
-성공률 하나가 아니라 거리별 세 값을 함께 보는 것은 유지한다. 전체 값만 맞고 프로파일이 다르면
-다른 방식으로 성공하고 있다는 뜻이기 때문이다.
-
-## V.7 학습 곡선 — 수렴 정도는 원인이 아니다 (2026-08-28)
-
-지도교수가 짚은 네 가지 중 **"우리 쪽이 더 잘 수렴한 것인지"** 를 재기 위해, 10 epoch마다 저장해
-두고 한 번도 쓰지 않았던 중간 체크포인트를 굴렸다. 학습은 하지 않았다.
+**Four points now line up.**
 
 ```
-CoT (200 에피소드)                이미지 인코더 (500 에피소드)
-      성공률  자발적정지  논문대비        성공률  자발적정지  논문대비
-ep10   46.5%    53.0%    1.11배    ep10   14.0%    53.6%    1.21배
-ep20   60.5%    72.5%    1.44배    ep20   20.2%    63.4%    1.74배
-ep30   62.0%    74.0%    1.48배    ep30   25.2%    69.6%    2.17배
-ep40   62.0%    71.0%    1.48배    ep40   25.2%    76.4%    2.17배
-논문   41.9%                        논문   11.6%
+random actions   0.0 %   the floor of the task itself
+zero tokens      3.4 %   only position, compass, previous action, goal
+image encoder   25.2 %
+PR2L (CoT)      60.2 %
 ```
 
-**결정적인 것은 epoch 10이다.**
+The **56.8 %p between CoT and zero tokens is what the VLM representation earns.** Side inputs alone reach only 3.4 %, so the objection "success comes from position and compass, not the representation" is closed.
+
+**2-A's criterion is settled.** Earlier we worried the floor would be pressed to 0 % and proposed geodesic distance as the main measure, but that is no longer necessary. The policy with scrambled vision:
+
+- **near 3.4 %, with a similar distance profile (12.6 / 2.3 / 0.0)** → pass;
+- **clearly higher** → the policy uses vision not for its content but for incidental signals (such as the token count).
+
+We keep looking at the three per-distance values together rather than one success rate. A matching total with a different profile would mean it succeeds in a different way.
+
+## V.7 Learning curves — degree of convergence is not the cause (2026-08-28)
+
+Of the four points the advisor raised, this addresses **"did ours simply converge better?"**. Intermediate checkpoints, saved every 10 epochs and never used, were rolled out. No training was done.
 
 ```
-              우리 epoch 10   논문 epoch 40   차이     결합 표준오차
-CoT             46.5%           41.9%       +4.6%p      3.7%p  (1.2σ)
-이미지           14.0%           11.6%       +2.4%p      1.7%p  (1.4σ)
+CoT (200 episodes)                    image encoder (500 episodes)
+      success  self-stop  vs paper           success  self-stop  vs paper
+ep10   46.5%    53.0%     1.11×      ep10    14.0%    53.6%     1.21×
+ep20   60.5%    72.5%     1.44×      ep20    20.2%    63.4%     1.74×
+ep30   62.0%    74.0%     1.48×      ep30    25.2%    69.6%     2.17×
+ep40   62.0%    71.0%     1.48×      ep40    25.2%    76.4%     2.17×
+paper  41.9%                         paper   11.6%
 ```
 
-**우리 학습의 4분의 1 지점이 논문의 최종값과 통계적으로 구분되지 않는다.** 그런데 논문도 40 epoch을
-돌렸다고 적혀 있다. 학습 길이가 같으므로 "우리가 더 오래 돌려서 높다"가 성립하지 않는다. 게다가
-우리 곡선은 CoT가 epoch 20, 이미지가 epoch 30에서 포화하므로 **더 돌려서 얻은 것도 아니다** —
-그 구간에서 학습 정확도는 89.3 → 95.2 %로 오르는데 성공률은 움직이지 않는다.
-
-**정직하게 남길 한계**: 이 실험은 "논문 곡선이 우리와 같은 모양이되 더 낮다"와 "모양 자체가
-다르다"를 구분하지 못한다. 학습률 일정이나 배치 크기 같은 최적화 세부가 곡선 모양을 바꿀 수 있고,
-그 가능성은 열려 있다. 배제된 것은 **학습 길이**이지 최적화 전반이 아니다.
-
-**곁가지**: 두 조건 모두 후반에 자발적 정지만 계속 오르고 성공률은 평평하다(이미지 69.6 → 76.4 %에
-성공률 변화 0). 사람 시연의 정지 시점을 흉내 내는 능력과 목표를 찾아가는 능력이 후반에 갈라진다.
-
-**부분집합 처리.** `stratified_subset`은 중첩되지 않는다 — 같은 난수 생성기를 다른 크기로 부르므로
-200개가 500개의 부분집합이 아니다. 그대로 뒀으면 곡선의 마지막 점만 다른 에피소드에서 잰 값이
-되어 점들 사이의 차이가 수렴 효과가 아니게 된다. `evaluate.py --episode-ids`와 `pick_subset.py`를
-추가해 **끝난 500개 결과에서 물체 비율을 지켜 200개를 뽑아** 이름으로 지정했고, epoch 40 값은 그
-200개로 다시 계산했다(500개 60.2 % → 200개 62.0 %).
-
-## V.8 이미지 인코더 전체 2,000 에피소드 — 부분집합은 대표적이었다 (2026-08-28)
-
-지도교수가 첫 순서로 지목한 **"논문과 같은 전체 validation set"** 중 에피소드 수 부분을 닫는다.
-이미지 인코더는 생성이 없어 에피소드당 8.4초라 2,000개가 4샤드로 한 시간이면 끝난다.
+**Epoch 10 is decisive.**
 
 ```
-              500개    2000개    차이
-전체          25.2%    24.2%    -1.0%p
+              our epoch 10   paper epoch 40   difference   combined standard error
+CoT             46.5%           41.9%          +4.6%p      3.7%p  (1.2σ)
+image           14.0%           11.6%          +2.4%p      1.7%p  (1.4σ)
+```
+
+**A quarter of the way through our training, we are statistically indistinguishable from the paper's final value.**
+
+- The paper also says it trained for 40 epochs. With the same training length, "ours is higher because we trained longer" does not hold.
+- Nor did more training buy anything. Our curves saturate at epoch 20 for CoT and epoch 30 for image. Over those stretches training accuracy rises 89.3 → 95.2 % while success does not move.
+
+**A limitation to state honestly.**
+
+- This experiment cannot distinguish "the paper's curve has the same shape as ours but sits lower" from "the shape itself differs".
+- Optimisation details such as the learning-rate schedule or batch size can change the curve's shape, and that possibility stays open.
+- What is ruled out is **training length**, not optimisation in general.
+
+**An aside.** In both conditions only self-stopping keeps rising late in training while success is flat (image: 69.6 → 76.4 % self-stops with no change in success). The ability to imitate when people stop and the ability to reach the goal separate late in training.
+
+**Handling of the subset.**
+
+- `stratified_subset` does not nest: it calls the same random generator with different sizes, so the 200 are not a subset of the 500.
+- Left as it was, only the last point of the curve would have been measured on different episodes, and the differences between points would not be a convergence effect.
+- `evaluate.py --episode-ids` and `pick_subset.py` were added. They **pick 200 from the finished 500, keeping the object proportions**, and name them explicitly.
+- The epoch-40 value was recomputed on those 200 (60.2 % on 500 → 62.0 % on 200).
+
+## V.8 The image encoder on all 2,000 episodes — the subset was representative (2026-08-28)
+
+This closes the episode-count part of **"the full validation set, as in the paper"**, the first item the advisor named. The image encoder does no generation, so it takes 8.4 s per episode; 2,000 finish in an hour on 4 shards.
+
+```
+              500      2000     difference
+overall       25.2%    24.2%    -1.0%p
 SPL           0.110    0.108
-자발적 정지    76.4%    78.0%
+self-stop     76.4%    78.0%
 
-물체별        500개    2000개          거리별      2000개  에피소드
-  chair       29.0%    30.4%           2-4 m      36.1%     443
-  sofa        25.5%    28.2%           4-6 m      29.8%     553
-  bed         25.9%    26.1%           6+  m      15.8%    1004
+by object     500      2000            by distance   2000     episodes
+  chair       29.0%    30.4%           2-4 m        36.1%     443
+  sofa        25.5%    28.2%           4-6 m        29.8%     553
+  bed         25.9%    26.1%           6+  m        15.8%    1004
   toilet      24.0%    21.6%
   plant       23.8%    19.0%
-  tv_monitor  20.0%    11.7%   <- 8.3%p 하락
-논문           11.6%
+  tv_monitor  20.0%    11.7%   <- 8.3%p drop
+paper          11.6%
 ```
 
-**차이 1.0 %p는 500개의 표준오차(±1.9 %p) 안이다.** 논문과의 배율도 2.17배에서 2.09배로 거의
-그대로다. **평가 표본 크기는 격차의 원인이 아니다.**
+**The 1.0 %p difference is within the standard error of 500 (±1.9 %p).** The ratio to the paper also barely moves, from 2.17× to 2.09×. **Evaluation sample size is not the cause of the gap.**
 
-**단, 물체별은 다르다.** `tv_monitor`가 20.0 → 11.7 %로 떨어졌다. 500개에서 70개뿐이라 과대평가돼
-있었다(2,000개에서는 281개). `plant`는 2,000개에서도 84개라 여전히 불안정하다. **전체 성공률은
-500개로 충분했지만 물체별 수치는 표본이 적은 항목에서 흔들린다** — 앞으로 물체별을 인용할 때
-붙여야 할 단서다.
+**The per-object numbers, however, differ.**
 
-**아직 닫히지 않은 것**: 지도교수의 요구는 "habitat-lab 표준 평가 경로 + 전체 validation set"
-이었고, 여기서 닫힌 것은 뒤쪽뿐이다. 평가 루프는 여전히 우리 것이며 그것은 실험 1-A의 몫이다.
-CoT 전체 2,000개는 에피소드당 약 150초라 83 GPU시간이므로 1-A와 묶어 한 번에 도는 것이 맞다.
+- `tv_monitor` dropped from 20.0 to 11.7 %. With only 70 episodes among the 500, it was overestimated (281 among the 2,000).
+- `plant` has only 84 even among the 2,000, so it is still unstable.
+- **The overall success rate was fine at 500, but per-object numbers wobble where samples are few.** That caveat belongs on any per-object number quoted from now on.
 
-## V.9 1-A 예비 실행과 진단 — 우리 루프에 계통적 편향은 없다 (2026-08-28)
+**Not yet closed.**
 
-`validate_env.py`로 같은 이미지 인코더 체크포인트를 habitat-lab의 `Env` 안에서 굴렸다.
+- The advisor asked for "the habitat-lab standard evaluation path + the full validation set", and only the second part is closed here.
+- The evaluation loop is still ours; that is experiment 1-A's job.
+- CoT on all 2,000 takes about 150 s per episode, 83 GPU-hours, so it should run together with 1-A in one go.
 
-**6 에피소드 예비 실행에서 성공률이 16.7 % 대 33.3 %로 갈렸다.** 6개는 표본이 아니라 한 건이
-16.7 %p이므로 그 수치 자체는 의미가 없다. 의미가 있는 것은 **스텝 수**였다 — 같은 정책이 같은
-출발 자세에서 380 대 202, 500 대 117 스텝을 갔다. 채점이 아니라 주행이 갈린 것이다.
+## V.9 1-A preliminary run and diagnosis — no systematic bias in our loop (2026-08-28)
 
-두 설명이 가능했고 대응이 정반대였다. (1) 두 루프가 정책에 다른 것을 먹인다 — 버그. (2) 같은
-것을 먹이는데 argmax가 뒤집혀 폐루프가 증폭한다 — 버그 아님.
+`validate_env.py` rolled out the same image-encoder checkpoint inside habitat-lab's `Env`.
 
-**행동열을 하나로 묶어 갈랐다** (`diagnose_env.py`). habitat-lab이 자유롭게 돌린 행동열을 기록해
-우리 루프가 그대로 재생하면, 행동 이력이 강제로 같으므로 관측 차이는 루프의 차이가 된다.
+**In a 6-episode preliminary run, success split 16.7 % vs 33.3 %.**
 
-```
-스텝 0~29   rgb 지문 일치 30/30
-            gps 차이     최대 2.38e-07
-            나침반 차이   최대 1.19e-07
-            로짓 최대차   30번 중 29번이 정확히 0.00e+00 (한 번 1e-4)
-            행동         30/30 일치
-```
+- Six episodes are not a sample: one episode is 16.7 %p, so the number itself means nothing.
+- What meant something was **the step counts**. From the same starting poses, the same policy went 380 vs 202 and 500 vs 117 steps.
+- It was the driving that diverged, not the scoring.
 
-**계통적 차이가 없다.** 두 시뮬레이터가 픽셀 단위로 같은 그림을 렌더하고, 우리 `episodic_pose`
-재구현이 habitat의 센서와 float32 정밀도 안에서 같으며, 같은 입력에 같은 로짓이 나온다.
-시뮬레이터 하나를 여러 에피소드가 공유하며 자세를 넣었다 빼는 비표준 구조가, 자세 복원과 렌더링
-면에서 표준과 구분되지 않는다.
+Two explanations were possible, calling for opposite responses:
 
-따라서 예비 실행의 차이는 **폐루프 증폭**이다. 스텝 2에서 로짓이 1e-4 갈렸는데 그 자리에서 상위
-두 행동이 가까웠다면 argmax가 뒤집히고, 그 뒤 관측이 전부 달라진다. 3-A와 같은 기제이며 그때는
-표집이, 여기서는 폐루프가 증폭한다.
+1. the two loops feed the policy different things — a bug;
+2. they feed the same thing, but argmax flips and the closed loop amplifies it — not a bug.
 
-**곁가지**: habitat-lab 쪽에서만 `SemanticScene.cpp: SSD Load Failure`가 뜬다(`.basis.scn`).
-우리 `make_sim`은 의미 주석을 요청하지 않아 나오지 않는다. rgb가 30/30 일치했으므로 렌더에
-영향이 없고, 목표는 에피소드 파일의 관찰 지점으로 주어지므로 채점과도 무관하다.
-
-**smoke test가 값을 했다.** 6 에피소드를 세 번 돌리는 동안 2,000개였으면 시간을 버렸을 오류를
-둘 잡았다 — hydra가 `data_path`의 `{split}` 중괄호를 문법으로 해석한 것, 그리고 habitat-lab이
-`episode_id`를 0,1,2,…로 다시 매겨 `episode_uid`가 두 쪽에서 달라진 것(495개가 하나도 안 맞았다).
-뒤엣것은 설계 실수였다 — `episode_uid`를 만든 이유가 원본 `episode_id`가 식별자 노릇을 못 해서인데
-그 쓸모없는 절반을 이름 안에 남겨두었다. 출발 자세 해시만으로 잇도록 고쳤다(`pose_key`).
-
-## V.10 1-A 통과 — 평가 루프에 편향이 없다 (2026-09-02)
-
-같은 이미지 인코더 체크포인트를 habitat-lab의 `Env` 안에서 검증 2,000 에피소드 전부에 대해
-굴렸다. 4샤드, 중복 0.
+**We separated them by tying the action sequence** (`diagnose_env.py`). Record the action sequence habitat-lab produced freely, and have our loop replay it exactly. The action history is then forced to be the same, so any observation difference is a difference between the loops.
 
 ```
-habitat-lab 표준 환경   25.6 %   SPL 0.112
-우리 평가 루프          24.2 %   SPL 0.108
-차이                   +1.4 %p   결합 표준오차 ±1.4 %p  (1.0σ)      통과 (허용 ±3 %p)
+steps 0–29   rgb fingerprint matches 30/30
+             gps difference      max 2.38e-07
+             compass difference  max 1.19e-07
+             max logit difference exactly 0.00e+00 in 29 of 30 (1e-4 once)
+             actions             30/30 match
 ```
 
-**전체 수치만 맞은 것이 아니라 구조가 같다.**
+**There is no systematic difference.**
+
+- The two simulators render the same image pixel for pixel.
+- Our reimplementation of `episodic_pose` matches habitat's sensors within float32 precision.
+- The same input gives the same logits.
+- Our non-standard structure, where several episodes share one simulator and set and restore poses, is indistinguishable from the standard in pose restoration and rendering.
+
+So the preliminary difference is **closed-loop amplification**.
+
+- At step 2 the logits differed by 1e-4. If the top two actions were close there, argmax flipped, and every observation after that differs.
+- This is the same mechanism as in 3-A: there sampling amplified it, here the closed loop does.
+
+**An aside.** Only on the habitat-lab side does `SemanticScene.cpp: SSD Load Failure` appear (`.basis.scn`).
+
+- Our `make_sim` does not request semantic annotations, so it does not appear there.
+- The rgb matched 30/30, so rendering is unaffected.
+- Goals are given as viewpoints in the episode file, so scoring is unaffected too.
+
+**The smoke test paid for itself.** In three runs of 6 episodes it caught two errors that would have wasted time on 2,000:
+
+- hydra parsed the `{split}` braces in `data_path` as syntax;
+- habitat-lab renumbered `episode_id` as 0, 1, 2, …, so `episode_uid` differed between the two sides (none of 495 matched).
+
+The second was a design mistake.
+
+- `episode_uid` was created because the original `episode_id` could not serve as an identifier, yet that useless half was kept inside the name.
+- It was changed to link by the starting-pose hash alone (`pose_key`).
+
+## V.10 1-A passes — the evaluation loop has no bias (2026-09-02)
+
+The same image-encoder checkpoint was rolled out inside habitat-lab's `Env` on all 2,000 validation episodes: 4 shards, 0 duplicates.
 
 ```
-              lab    우리    차이              lab    우리    차이
+habitat-lab standard environment   25.6 %   SPL 0.112
+our evaluation loop                24.2 %   SPL 0.108
+difference                        +1.4 %p   combined standard error ±1.4 %p  (1.0σ)   pass (tolerance ±3 %p)
+```
+
+**Not only do the totals match; the structure is the same.**
+
+```
+              lab    ours   diff              lab    ours   diff
   chair      35.0   30.4   +4.6      2-4 m   37.7   36.1   +1.6
   sofa       29.5   28.2   +1.3      4-6 m   32.5   29.8   +2.7
   bed        28.4   26.1   +2.3      6+  m   16.4   15.8   +0.6
@@ -1703,372 +1698,389 @@ habitat-lab 표준 환경   25.6 %   SPL 0.112
   tv_monitor 10.7   11.7   -1.0
 ```
 
-물체 순위가 동일하고 거리에 따라 무너지는 모양도 같다. 차이가 +4.6에서 -1.1까지 양쪽으로
-흩어져 계통적 편향이 아니라 표본 요동이다.
+- The ranking of objects is identical, and so is the shape of the collapse with distance.
+- The differences scatter both ways, from +4.6 to −1.1, so this is sampling fluctuation, not systematic bias.
 
-**"평가 루프가 관대해서 높다"는 설명이 이 프로젝트의 모든 수치에 대해 닫힌다.** 우리 루프에만
-있던 것 — 시뮬레이터 하나를 여러 에피소드가 공유하며 자세를 넣었다 빼는 구조, 500스텝 종료,
-`episodic_pose` 재구현, SPL 계산 — 을 전부 표준으로 갈아끼웠는데 1.0σ 안에서 같은 값이 나왔다.
+**The explanation "it is high because the evaluation loop is lenient" is closed for every number in this project.** Everything that existed only in our loop was swapped for the standard, and the same value came out within 1.0σ:
 
-### 실행 중 고친 것 두 가지
+- several episodes sharing one simulator and setting and restoring poses;
+- termination at 500 steps;
+- the reimplemented `episodic_pose`;
+- the SPL computation.
 
-**깊이 센서를 껐다.** 처음에는 "stock 설정을 그대로 받아들이는 것이 이 실험의 요점"이라 적고
-`rgbd_agent`를 그대로 뒀는데 **틀린 판단이었다.** 논문 부록 C.1은 깊이를 명시적으로 제외하고
-우리 `make_sim`에도 깊이 센서가 없으므로, 켜 두면 **비교의 양쪽 모두와 다른** 상태가 된다.
-루프의 차이를 재는 실험에 렌더링 차이를 하나 더 얹고 있었다. Success·SPL·DistanceToGoal은
-자세와 pathfinder로 계산되므로 측정값은 움직이지 않는다.
+### Two things fixed during the run
 
-**스레드 수를 요청량에 맞췄다.** `--cpus-per-task=8`을 아무것도 강제하지 않아 torch가 노드
-크기에서 16/32를 잡았고, 네 샤드가 한 노드에서 248 스레드로 48코어를 서로 뺏었다.
+**The depth sensor was turned off.** At first we wrote "accepting the stock configuration as is is the point of this experiment" and left `rgbd_agent` as it was. **That was a wrong call.**
 
-```
-                에피소드당      실행대기 r    idle    GPU
-수정 전         20.8~31.2초    97 / 48코어    0%     5~19%
-수정 후         10.7~11.9초    32 / 48코어   33%    19~34%
-```
+- The paper's Appendix C.1 explicitly excludes depth, and our `make_sim` has no depth sensor.
+- Leaving it on would make habitat-lab's side **differ from both sides of the comparison**: we were adding a rendering difference to an experiment that measures a loop difference.
+- Success, SPL and DistanceToGoal are computed from poses and the pathfinder, so the measurements do not move.
 
-**2.2배 빨라졌다** (3~4.5시간 -> 1시간 34분). 두 수정을 함께 넣어 각각의 몫은 가르지 못했다.
-`slurm/validate_env.slurm`에 `OMP_NUM_THREADS=8`, `validate_env.py`에 `torch.set_num_threads`가
-들어갔다 — 환경변수만으로는 torch가 이미 초기화된 뒤 무시할 수 있어 코드에서도 못박았다.
+**The thread count was matched to the request.**
 
-### 지도교수 조언 대비 현황
+- `--cpus-per-task=8` enforced nothing, so torch took 16/32 threads based on the node size.
+- Four shards on one node competed for 48 cores with 248 threads.
 
 ```
-① 표준 평가 경로 + 전체 validation set     닫힘 (V.8 + V.10)
-② 중간 checkpoint 수렴 비교                닫힘 (V.7, epoch 10에서 이미 논문 초과)
-③ policy memory 크기                       부록 X, 설계만
-③ demonstration 재생 방식                  부록 Y.4, 설계만
+                per episode     runnable r      idle    GPU
+before          20.8–31.2 s     97 / 48 cores    0%     5–19%
+after           10.7–11.9 s     32 / 48 cores   33%    19–34%
 ```
 
-**먼저 하라고 지목된 두 가지가 모두 끝났고 둘 다 "원인이 아니다"로 나왔다.**
+**2.2× faster** (3–4.5 hours → 1 hour 34 minutes). Both fixes went in together, so their separate shares cannot be told apart.
 
-# 부록 X-R. 용량 실험 결과 (2026-09-02)
+- `OMP_NUM_THREADS=8` went into `slurm/validate_env.slurm`, and `torch.set_num_threads` into `validate_env.py`.
+- The environment variable alone can be ignored once torch has initialised, so it is also pinned in code.
 
-설계는 부록 X. 이미지 인코더 조건에서 순환 크기만 바꾸고 나머지를 전부 고정해 40 epoch씩
-학습한 뒤 같은 500 에피소드로 평가했다.
-
-```
-              LSTM      파라미터    성공률   표준오차   SPL     자발적 정지   논문 대비
-L  (시드 0)   2048x2   78,848,548   25.2%   ±1.94p   0.110    76.4%      2.17배
-L' (시드 1)   2048x2   78,848,548   22.6%   ±1.87p   0.094    74.0%      1.95배
-M            1024x2   36,360,740   19.2%   ±1.76p   0.088    57.6%      1.66배
-S             512x1   22,321,428   13.0%   ±1.50p   0.056    57.8%      1.12배
-XS         순환 없음   19,042,836    1.4%   ±0.53p   0.005    12.6%      0.12배
-논문           미명시                11.6%
-```
-
-## X-R.1 판정 — 기준 ② 충족
+### Status against the advisor's advice
 
 ```
-시드 |L - L'|          +2.6%p   ±2.70p   1.0σ    노이즈와 구분되지 않음
-크기 |L평균 - M|        +4.7%p   ±2.22p   2.1σ
-크기 |L평균 - S|       +10.9%p   ±2.02p   5.4σ
-S - 논문               +1.4%p   ±1.67p   0.8σ    구분되지 않음
+(1) standard evaluation path + full validation set   closed (V.8 + V.10)
+(2) convergence at intermediate checkpoints           closed (V.7; already above the paper at epoch 10)
+(3) policy memory size                                Appendix X, design only
+(3) demonstration replay method                       Appendix Y.4, design only
 ```
 
-**③ 검정력** — 크기 효과(10.9 %p)가 시드 효과(2.6 %p)의 **4.2배**. 통과.
+**Both items named to do first are finished, and both came out "not the cause".**
 
-**② 용량이 살아 있는 설명** — S가 12~16 % 구간에 들어왔고 논문과의 차이는 0.8σ로 구분되지
-않는다. **격차 12.3 %p 중 10.9 %p, 89 %를 순환 크기가 덮는다.**
+# Appendix X-R. Results of the capacity experiment (2026-09-02)
 
-**말할 수 있는 것**: 논문이 침묵한 순환 크기를 그럴듯한 범위에서 줄이면 논문 수치가 재현된다.
-다른 것은 아무것도 바꾸지 않았다 — 같은 데이터, 같은 40 epoch, 같은 학습률과 스케줄, 같은 손실
-가중치. 우리 2048x2는 논문의 "[43]과 같은 LSTM"을 VC-1을 거쳐 PIRLNav까지 두 단계 거슬러 얻은
-값이고, 저자가 더 작은 것을 썼다면 11.6 %가 자연스럽게 나온다.
-
-**말할 수 없는 것**: 논문이 512x1을 썼다는 증명은 아니다. 그런 크기가 존재한다는 것뿐이며,
-논문에 하이퍼파라미터 표도 코드도 없어 확인할 길이 없다. 부록 X.7의 교란도 그대로다 — 작은
-망에는 다른 학습률이 맞을 수 있는데 레시피를 고정했다. 시험한 명제가 "논문이 **같은 레시피로**
-작은 망을 썼다면"이므로 고정이 맞지만, S의 학습 정확도가 76.1 %로 L의 95.2 %보다 한참 낮다는
-사실은 남는다. 논문 정책도 그렇게 덜 맞춰졌는지는 알 수 없다(학습 정확도를 보고하지 않는다).
-
-**이것은 이미지 인코더 조건이다.** CoT에도 같은 논리가 적용될 것으로 보이나 **측정이 아니라
-추론**이다.
-
-## X-R.2 시드 대조가 실험의 한계를 드러냈다
-
-L' 없이 L만 있었다면 |L - M| = 6.0 %p를 용량 효과로 단정했을 것이다. 실제로는 시드만 바꿔도
-2.6 %p 움직이고, M을 어느 L과 견주느냐에 따라 6.0 %p(2.3σ)와 3.4 %p(1.3σ)로 갈린다.
-
-**부록 X.5의 검정력 계산이 부분적으로 틀렸다.** "가르려는 차이 13.6 %p는 표준오차의 7배라
-500개면 충분"이라 적었는데, 그것은 *S가 논문 수준까지 무너지는가*에는 맞고(5.4σ), *L·M·S를
-서로 순위 매기는 데*는 부족하다 — 인접한 크기 사이는 5 %p 규모라 2σ 언저리다. 인접 비교가
-필요하면 2,000 에피소드로 다시 재야 한다.
-
-## X-R.3 순환의 몫은 크기의 몫과 다른 종류다
+The design is in Appendix X. In the image-encoder condition, only the recurrent size was changed and everything else held fixed. Each run trained for 40 epochs and was evaluated on the same 500 episodes.
 
 ```
-크기를 18배 줄임   25.2% -> 13.0%   (-12.2%p)
-순환을 없앰        13.0% ->  1.4%   (-11.6%p)
+              LSTM        parameters   success   std err   SPL     self-stop   vs paper
+L  (seed 0)   2048x2      78,848,548   25.2%    ±1.94p    0.110    76.4%      2.17×
+L' (seed 1)   2048x2      78,848,548   22.6%    ±1.87p    0.094    74.0%      1.95×
+M             1024x2      36,360,740   19.2%    ±1.76p    0.088    57.6%      1.66×
+S              512x1      22,321,428   13.0%    ±1.50p    0.056    57.8%      1.12×
+XS        no recurrence   19,042,836    1.4%    ±0.53p    0.005    12.6%      0.12×
+paper        unstated                  11.6%
 ```
 
-자발적 정지가 57.8 %에서 12.6 %로 무너진다. XS의 **학습** 정지 정확도는 77.5 %로 S(78.6 %)와
-거의 같았는데 낯선 건물에서는 멈추지 못한다. 언제 멈출지는 "여기 오기까지 무엇을 보았는가"에
-달려 있고 기억 없이는 알 수 없다.
-
-**대비 하나가 특히 선명하다.**
+## X-R.1 Verdict — criterion (2) met
 
 ```
-토큰 0 대조군   시각 없음 + LSTM 2048x2   ->  3.4%
-XS             시각 있음 + 순환 없음      ->  1.4%
+seed |L - L'|          +2.6%p   ±2.70p   1.0σ    indistinguishable from noise
+size |mean L - M|      +4.7%p   ±2.22p   2.1σ
+size |mean L - S|     +10.9%p   ±2.02p   5.4σ
+S - paper              +1.4%p   ±1.67p   0.8σ    indistinguishable
 ```
 
-**시각을 다 주고 기억을 뺀 정책이, 시각을 빼고 기억만 남긴 정책보다 못하다.** 부록 V.4의 PCA
-그림이 보인 대로 표현은 방을 구분하지만, 그것을 시간에 걸쳐 쌓지 못하면 쓸모가 크게 줄어든다.
+**(3) Power.** The size effect (10.9 %p) is **4.2×** the seed effect (2.6 %p). Pass.
 
-## X-R.4 실행 중 고친 것
+**(2) Capacity is a live explanation.** S landed in the 12–16 % band, and its difference from the paper is 0.8σ, indistinguishable. **Recurrent size covers 10.9 %p of the 12.3 %p gap, 89 %.**
 
-**`policy.py`의 크기를 인자로 뺐다.** `LSTM_HIDDEN`·`LSTM_LAYERS`·`SIDE_EMBED_DIM`이 모듈
-상수였다. 체크포인트에도 저장한다 — `evaluate.py`가 체크포인트에서 정책을 재구성하므로 적지
-않으면 기본 크기로 만들어 가중치 적재에서 실패한다. `lstm_layers=0`은 순환을 아예 만들지 않고
-요약에서 행동 헤드로 직결한다(Listing 1의 형태).
+**What can be said.**
 
-**`stage_locally`의 복사를 원자적으로 바꿨다.** 네 실행이 한 스테이징 디렉터리를 공유하는데
-`shutil.copyfile`이 제자리에 쓰고 건너뛰기 판정이 "존재 + 크기 일치"였다. 한쪽이 채우는 중인
-파일을 다른 쪽이 완성된 것으로 보고 40 epoch 내내 잘린 배열을 읽어도 예외가 나지 않는다.
-임시 이름으로 복사한 뒤 `os.replace`로 옮긴다.
+- Shrinking the recurrent size, which the paper does not state, within a plausible range reproduces the paper's number.
+- Nothing else changed: same data, same 40 epochs, same learning rate and schedule, same loss weights.
+- Our 2048x2 was obtained by tracing the paper's "the same LSTM as [43]" back two steps, through VC-1 to PIRLNav. Had the authors used something smaller, 11.6 % would follow naturally.
 
-**`evaluate.py`가 순환 없는 정책을 못 받았다.** 배치 롤아웃이 LSTM 상태를 에피소드별로 잘라
-나눠 갖게 하는데, XS는 `(logits, None)`을 돌려주어 `None`을 자르려다 죽었다. 정책 단독
-순전파는 미리 시험했고 `validate_env.py`는 에피소드를 하나씩 처리해 `None`이 통과했으므로,
-**두 평가 경로가 갈라지는 지점을 시험하지 않은 것**이 원인이다.
+**What cannot be said.**
 
-## X-R.5 노드 배치가 학습 시간을 두 배로 갈랐다
+- This does not prove that the paper used 512x1; it only shows that such a size exists. The paper has no hyperparameter table and no code, so there is no way to check.
+- The confound of Appendix X.7 also remains: a smaller network may suit a different learning rate, but we fixed the recipe.
+  - The proposition tested is "if the paper used a small network **with the same recipe**", so fixing it is right.
+  - Still, S's training accuracy of 76.1 % stays far below L's 95.2 %.
+  - Whether the paper's policy was similarly underfit is unknown; the paper does not report training accuracy.
 
-작은 모델 둘을 메모리 적은 노드에 보낸 것이 실수였다.
+**This is the image-encoder condition.** The same logic probably applies to CoT, but that is **an inference, not a measurement**.
 
-```
-              노드         총 소요   읽기   계산
-L' 2048x2   compute08     244s     2s   242s     메모리 128 GB
-M  1024x2   compute08     184s     7s   177s
-S   512x1   compute10     503s   338s   166s     메모리  64 GB
-XS  512x0   compute10     532s   402s   130s
-```
+## X-R.2 The seed comparison exposed the experiment's limits
 
-임베딩이 80 GB다. compute08은 페이지 캐시에 통째로 들어가 읽기가 2~7초로 소멸하고, compute10은
-들어가지 않아 매 epoch 다시 읽는다. **계산만 보면 S(166초)가 L'(242초)보다 빠른데 총합은 두 배**다.
-CPU 경합을 피하려 2대2로 나눌 때 두 노드의 메모리가 두 배 차이라는 것을 셈에 넣지 않았다.
+Without L′, with L alone, we would have declared |L − M| = 6.0 %p a capacity effect.
 
-## X-R.6 VC-1 원문 대조 (2026-09-03)
+- In fact changing only the seed moves the result by 2.6 %p.
+- Depending on which L M is compared with, the gap is 6.0 %p (2.3σ) or 3.4 %p (1.3σ).
 
-용량 실험이 끝난 뒤 VC-1([arXiv:2303.18240](https://arxiv.org/abs/2303.18240)) PDF를 받아
-`docs/papers/VC1_arxiv_2303.18240.pdf`에 두고, 이 프로젝트가 그 논문을 근거로 정한 값들을
-하나씩 대조했다.
+**The power calculation in Appendix X.5 was partly wrong.** It said "the difference to resolve, 13.6 %p, is 7 standard errors, so 500 is enough".
 
-**원문과 일치 (부록 A.2·A.3)**
+- That holds for *whether S collapses to the paper's level* (5.4σ).
+- It is not enough for *ranking L, M and S against each other*: adjacent sizes differ by about 5 %p, around 2σ.
+- If adjacent comparisons are needed, they must be remeasured on 2,000 episodes.
+
+## X-R.3 What recurrence contributes is a different kind of thing from what size contributes
 
 ```
-AdamW, weight decay 1e-6      "we employed a weight decay of 10−6 ... with the AdamW optimizer"
-400M / 25,000 / 512 env       "approximate total of 400 million steps, utilizing 25,000
-                               updates and 512 parallel environments"
-평균 159 스텝                  "an average of ∼159 steps per episode"        우리 실측 159.1
-77k 시연 / 80 장면 / 12.1M     "77k demonstrations for 80 scenes ... ∼12.1 million steps"
-높이 0.88 반경 0.18 640x480 79° 그대로
-500 스텝 제한                  "within 500 steps"
-HM3D v0.1 val, 검증 20장면     "v0.1 HM3D-SEM VAL split ... 20 validation scenes"
-성공 판정                      "stopping within 0.1m of a viewpoint that is (a) within 1m of any
-                               instance of the target object and (b) from which the object is visible"
-LSTM 2층                       "which is a 2-layer LSTM for navigation"
+shrink size 18×      25.2% -> 13.0%   (-12.2%p)
+remove recurrence    13.0% ->  1.4%   (-11.6%p)
 ```
 
-배치 16,384도 확인된다. 나눗셈만 하면 400M / 25,000 = **16,000**이지만, 512 x 32 = **16,384**가
-25,000회로 409.6M이 되어 "approximately 400 million"에 더 맞는다.
+Self-stopping collapses from 57.8 % to 12.6 %.
 
-**틀렸던 것 — 인용 사슬** (X.2에 정정을 적었다). 층수 2는 VC-1이 명시하고, **폭 2048은 VC-1에
-없으며 PIRLNav은 구조의 출처로 인용되지 않는다.**
+- XS's **training** accuracy on stop was 77.5 %, almost the same as S (78.6 %), yet in unfamiliar buildings it cannot stop.
+- When to stop depends on "what have I seen on the way here", which cannot be known without memory.
 
-**새로 알게 된 것 — 체크포인트 선택.** VC-1 부록 A.3:
-
-> "we evaluated checkpoints after every 10M steps and **only reported metrics for the
-> checkpoints with the highest validation success rate**"
-
-**VC-1은 최고 체크포인트를 보고한다.** 우리는 최종 40 epoch을 보고한다. PR2L이 "the same
-optimizer, scheduler, and associated hyperparameters as Majumdar et al."이라 했을 때 평가
-규약까지 물려받았는지는 밝히지 않았고, Table 3 각주의 "VC-1 policies' performance saturated at
-120"은 학습 중 성능을 추적했음을 보인다.
-
-**이것은 격차를 설명하지 않는다** — 최고값 보고는 상대 수치를 *높이는* 방향이다. 우리 L도
-epoch 30에서 포화해(25.2 → 25.2) 최고와 최종이 같다. 그래도 비교할 때 밝혀야 할 규약 차이다.
-
-**곁가지 — 같은 인코더가 60.3 %와 13.6 %로 갈린다.**
+**One contrast is especially sharp.**
 
 ```
-VC-1 frozen ObjectNav      60.3 %   데이터 10배 + 이미지 증강 (VC-1 Table 2)
-VC-1 adapted               67.7 %
-PIRLNav (prior best)       70.4 %
-PR2L + CoT (논문)          41.9 %
-VC-1 + Patch (PR2L 재현)   13.6 %   데이터 1/10, 증강 없음, 40 epoch
+zero-token control   no vision + LSTM 2048x2      ->  3.4%
+XS                   vision    + no recurrence    ->  1.4%
 ```
 
-표현이 같은데 학습 설정만으로 4.4배가 갈린다. **이 과제에서 표현보다 정책·학습 쪽 변수가 더
-크게 좌우한다는 사례가 논문들 안에 이미 있으며**, 우리가 용량 하나로 25.2 → 13.0 %를 움직인
-것과 같은 성격이다.
+**A policy given full vision but no memory does worse than one given memory but no vision.** As the PCA figure of Appendix V.4 showed, the representation distinguishes rooms, but if it cannot be accumulated over time it loses much of its use.
 
-## X-R.7 정정의 정정 — 2048은 유추가 아니라 VC-1이 실제로 쓴 값이다 (2026-09-04)
+## X-R.4 Things fixed during the run
 
-X-R.6과 X.2에 "폭 2048은 추적이 아니라 유추"라고 적었다. **본문만 놓고 보면 맞지만 코드까지
-보면 틀렸다.** VC-1 공개 저장소 `facebookresearch/eai-vc`의 ObjectNav 학습 설정
-(`cortexbench/habitat_vc/configs/experiments/objectnav_il.yaml`):
+**The sizes in `policy.py` became arguments.**
+
+- `LSTM_HIDDEN`, `LSTM_LAYERS` and `SIDE_EMBED_DIM` were module constants.
+- They are also saved in the checkpoint. `evaluate.py` rebuilds the policy from the checkpoint, and without them it would build the default size and fail to load the weights.
+- `lstm_layers=0` builds no recurrence at all and connects the summary straight to the action head (the form of Listing 1).
+
+**Copying in `stage_locally` was made atomic.**
+
+- Four runs share one staging directory. `shutil.copyfile` wrote in place, and the skip test was "exists and the size matches".
+- One run could see a file another was still filling as complete, read a truncated array for all 40 epochs, and never raise an exception.
+- It now copies to a temporary name and moves it with `os.replace`.
+
+**`evaluate.py` could not take a policy without recurrence.**
+
+- The batched rollout splits the LSTM state per episode. XS returns `(logits, None)`, and it died trying to split `None`.
+- The policy's forward pass alone had been tested beforehand, and `validate_env.py` handles one episode at a time, so `None` passed there.
+- The cause: **we had not tested the point where the two evaluation paths diverge**.
+
+## X-R.5 Node placement doubled training time
+
+Sending the two small models to the nodes with less memory was a mistake.
+
+```
+              node         total   reading   compute
+L' 2048x2   compute08     244s       2s      242s     memory 128 GB
+M  1024x2   compute08     184s       7s      177s
+S   512x1   compute10     503s     338s      166s     memory  64 GB
+XS  512x0   compute10     532s     402s      130s
+```
+
+The embeddings are 80 GB.
+
+- On compute08 they fit entirely in the page cache, and reading vanishes to 2–7 s.
+- On compute10 they do not fit, so every epoch reads them again.
+- **On compute alone S (166 s) is faster than L′ (242 s), yet its total is twice as long.**
+
+When splitting the runs 2 and 2 to avoid CPU contention, we did not account for the two nodes differing twofold in memory.
+
+## X-R.6 Checking against the VC-1 original (2026-09-03)
+
+After the capacity experiment, we downloaded the VC-1 PDF ([arXiv:2303.18240](https://arxiv.org/abs/2303.18240)) to `docs/papers/VC1_arxiv_2303.18240.pdf` and checked, one by one, every value this project had set on its authority.
+
+**Matches the original (Appendices A.2, A.3)**
+
+```
+AdamW, weight decay 1e-6        "we employed a weight decay of 10−6 ... with the AdamW optimizer"
+400M / 25,000 / 512 env         "approximate total of 400 million steps, utilizing 25,000
+                                 updates and 512 parallel environments"
+mean 159 steps                  "an average of ∼159 steps per episode"        we measured 159.1
+77k demos / 80 scenes / 12.1M   "77k demonstrations for 80 scenes ... ∼12.1 million steps"
+height 0.88 radius 0.18 640x480 79°   as is
+500-step limit                  "within 500 steps"
+HM3D v0.1 val, 20 val scenes    "v0.1 HM3D-SEM VAL split ... 20 validation scenes"
+success check                   "stopping within 0.1m of a viewpoint that is (a) within 1m of any
+                                 instance of the target object and (b) from which the object is visible"
+2-layer LSTM                    "which is a 2-layer LSTM for navigation"
+```
+
+The batch of 16,384 is also confirmed. Plain division gives 400M / 25,000 = **16,000**, but 512 x 32 = **16,384** over 25,000 updates gives 409.6M, which fits "approximately 400 million" better.
+
+**What was wrong — the citation chain** (the correction is in X.2). VC-1 states the depth of 2; **the width of 2048 is not in VC-1, and PIRLNav is not cited as the source of the architecture.**
+
+**Newly learned — checkpoint selection.** VC-1 Appendix A.3:
+
+> "we evaluated checkpoints after every 10M steps and **only reported metrics for the checkpoints with the highest validation success rate**"
+
+**VC-1 reports its best checkpoint.** We report the final one, at epoch 40.
+
+- PR2L says "the same optimizer, scheduler, and associated hyperparameters as Majumdar et al.", but does not say whether that includes the evaluation convention.
+- Table 3's footnote "VC-1 policies' performance saturated at 120" shows that performance was tracked during training.
+
+**This does not explain the gap.** Reporting the best can only *raise* a number. Our L also saturates at epoch 30 (25.2 → 25.2), so best and final are the same. Still, it is a difference of convention that must be stated in any comparison.
+
+**An aside — the same encoder gives 60.3 % and 13.6 %.**
+
+```
+VC-1 frozen ObjectNav        60.3 %   10× the data + image augmentation (VC-1 Table 2)
+VC-1 adapted                 67.7 %
+PIRLNav (prior best)         70.4 %
+PR2L + CoT (paper)           41.9 %
+VC-1 + Patch (PR2L's run)    13.6 %   1/10 of the data, no augmentation, 40 epochs
+```
+
+The representation is the same, yet the training setup alone makes a 4.4× difference. **The papers already contain an example where, in this task, policy and training variables matter more than the representation.** It is the same kind of thing as our moving 25.2 → 13.0 % with capacity alone.
+
+## X-R.7 Correcting the correction — 2048 is not an inference but the value VC-1 actually used (2026-09-04)
+
+X-R.6 and X.2 said "the width of 2048 is inferred, not traced". **That is right for the paper's text, but wrong once the code is included.** The ObjectNav training configuration in VC-1's public repository `facebookresearch/eai-vc` (`cortexbench/habitat_vc/configs/experiments/objectnav_il.yaml`):
 
 ```yaml
   RGB_ENCODER:
-    hidden_size: 512          <- 시각 인코더 출력 폭. 순환망이 아니다
+    hidden_size: 512          <- output width of the visual encoder, not the recurrent network
   STATE_ENCODER:
     hidden_size: 2048
     rnn_type: LSTM
     num_recurrent_layers: 2
 ```
 
-**층수 2 · 폭 2048 · 셀 LSTM 셋 다 우리 L과 같다.** 논문 본문(A.2)이 층수만 적고 폭을 생략했을
-뿐, 저자들이 쓴 값 자체는 우리가 채택한 것과 일치한다.
+**Depth 2, width 2048 and cell type LSTM all match our L.** The paper's text (A.2) gives only the depth and omits the width; the values the authors actually used are the ones we adopted.
 
-**PIRLNav 경유는 불필요했고, 게다가 다른 경로였다.** PIRLNav §3과 그 출처 OVRL[30]
-(arXiv:2204.13226)은 ObjectNav에 **2-layer 2048-d GRU**를 쓴다. OVRL은 과제별로 갈라서
-ImageNav에는 **2-layer 512-d LSTM**을 쓴다. 우리가 가져온 2048은 **GRU 쪽 숫자**였고,
-VC-1은 같은 폭의 **LSTM**을 쓴다. **숫자가 우연히 같았을 뿐 계보가 다르다.**
+**The detour through PIRLNav was unnecessary, and it led down a different path besides.**
 
-`RGB_ENCODER`의 512를 순환망 폭으로 잘못 읽었다면 정반대 결론에 갔을 것이다. 같은 파일 안에
-`hidden_size`가 두 번 나오고 블록만 다르다.
+- PIRLNav §3 and its source OVRL [30] (arXiv:2204.13226) use a **2-layer 2048-d GRU** for ObjectNav.
+- OVRL differs by task: for ImageNav it uses a **2-layer 512-d LSTM**.
+- The 2048 we took was **the GRU's number**, while VC-1 uses an **LSTM** of the same width.
+- **The numbers happened to match, but the lineage differs.**
 
-### 이것이 X-R의 ② 판정에 미치는 영향
+Had the 512 under `RGB_ENCODER` been read as the recurrent width, we would have reached the opposite conclusion. `hidden_size` appears twice in the same file, in different blocks.
 
-```
-L  2048x2 LSTM   VC-1 코드와 일치        <- 논문이 따랐다고 밝힌 설정
-W  2048x1        깊이만 벗어남
-N   512x2        폭만 벗어남
-S   512x1        둘 다 벗어남 -> 13.0 % ~= 논문 11.6 %
-```
-
-**"논문이 우리보다 작은 LSTM을 썼을 것"이라는 해석이 약해진다.** VC-1이 2048x2 LSTM을 썼고
-PR2L 본문 4.2가 "the same LSTM-based recurrent architecture used by that work"라 했으므로,
-PR2L도 2048x2였을 개연성이 높다. 그러면 격차는 용량이 아닌 다른 데서 와야 한다.
-
-**다만 확정은 아니다.** PR2L은 코드를 공개하지 않았고, 부록 C.2에서 VC-1과 다르게 한 것 일곱
-가지를 열거하면서 순환망은 넣지 않았다. "언급하지 않았으니 그대로"가 자연스러운 읽기이나
-증명은 아니다.
-
-**X-R의 실험 결과 자체는 그대로 유효하다** — 용량을 줄이면 성공률이 단조로 내려가고 512x1에서
-논문 값에 닿는다는 것은 측정된 사실이다. 바뀐 것은 그 사실의 **해석**이다. "논문이 작은 망을
-썼다"의 근거로 쓰기 어려워졌고, 대신 **"이 과제에서 순환 용량이 성공률을 크게 좌우한다"**는
-독립적인 발견으로 남는다.
-
-## X-R.8 폭과 깊이의 분해 — 폭이 전부다 (2026-09-04)
-
-X-R의 S(512x1)는 L(2048x2)에서 **폭과 깊이를 동시에** 줄인 실행이라, 13.0 %가 어느 쪽에서
-왔는지 말할 수 없었다. 두 실행을 추가해 2x2 격자를 채웠다. 부가 임베딩은 32로 고정했다
-(S만 16이었으므로 격자에서 제외되는 값이다).
+### What this means for X-R's verdict (2)
 
 ```
-              2층      1층    깊이 효과
-폭 2048     25.2%   24.4%    +0.8%p   0.3σ
-폭  512     14.0%   13.0%    +1.0%p   0.5σ
-────────────────────────────────────
-폭 효과    +11.2p  +11.4p    4.5σ / 4.7σ
+L  2048x2 LSTM   matches VC-1's code       <- the setting the paper says it followed
+W  2048x1        departs on depth only
+N   512x2        departs on width only
+S   512x1        departs on both -> 13.0 % ~= paper's 11.6 %
 ```
 
-**두 행의 폭 효과가 11.2 %p와 11.4 %p로 사실상 같고, 두 열의 깊이 효과가 0.8 %p와 1.0 %p로
-둘 다 노이즈 안이다.** 교호작용이 없다. **층을 하나 빼는 것은 사실상 공짜다** — LSTM
-파라미터를 59.8 M에서 26.2 M으로 절반 넘게 줄이는데 성공률은 0.3σ 내려간다.
+**The reading "the paper probably used a smaller LSTM than ours" weakens.**
 
-### 파라미터 수로는 설명되지 않는다
+- VC-1 used a 2048x2 LSTM, and PR2L main text 4.2 says "the same LSTM-based recurrent architecture used by that work".
+- So PR2L was most likely 2048x2 too, and the gap must come from something other than capacity.
+
+**This is not settled, though.**
+
+- PR2L has not released its code.
+- Appendix C.2 lists seven things done differently from VC-1, and the recurrent network is not among them.
+- "Not mentioned, so unchanged" is the natural reading, but not a proof.
+
+**X-R's experimental results themselves remain valid.** That success falls monotonically as capacity shrinks, and reaches the paper's value at 512x1, is a measured fact. What changed is its **interpretation**.
+
+- It is hard to use as evidence that "the paper used a small network".
+- Instead it stands as an independent finding: **"in this task, recurrent capacity strongly drives success"**.
+
+## X-R.8 Separating width from depth — width is everything (2026-09-04)
+
+X-R's S (512x1) reduced **width and depth at once** from L (2048x2), so it could not say where its 13.0 % came from. Two more runs filled a 2x2 grid. The side embedding was fixed at 32 (only S used 16, so that value is left out of the grid).
 
 ```
-              LSTM     학습 손실   성공률
-W  2048x1   26.2M     0.5899    24.4%
-M  1024x2   17.3M     0.7262    19.2%    파라미터 1.5배 적은데 5.2%p 낮다 (2.0σ)
-N   512x2    5.5M     0.9389    14.0%
-S   512x1    3.3M     1.0171    13.0%    파라미터 1.7배 적은데 1.0%p 낮다 (0.5σ)
+              2 layers   1 layer   depth effect
+width 2048     25.2%      24.4%     +0.8%p   0.3σ
+width  512     14.0%      13.0%     +1.0%p   0.5σ
+──────────────────────────────────────────────
+width effect  +11.2p     +11.4p     4.5σ / 4.7σ
 ```
 
-**학습 손실은 파라미터 순서를 정확히 따르는데(0.59 < 0.73 < 0.94 < 1.02) 성공률은 따르지
-않는다.** N과 S는 파라미터가 1.7배 차이인데 성공률이 붙고, W는 M보다 폭이 같은 L 쪽에 붙는다.
-epoch 20 시점에 "손실이 파라미터 순서를 정확히 따른다"를 보고 성공률도 그러리라 적었는데
-틀렸다. **용량이 아니라 폭이 결정한다.**
+- **The width effects in the two rows, 11.2 %p and 11.4 %p, are practically equal.**
+- **The depth effects in the two columns, 0.8 %p and 1.0 %p, are both within noise.**
+- There is no interaction.
+- **Dropping a layer is practically free.** It cuts the LSTM's parameters by more than half, from 59.8 M to 26.2 M, and success drops by 0.3σ.
 
-**해석은 추측이다.** 한 스텝에서 은닉 상태가 담는 정보량이 폭이고, 층을 쌓는 것은 그 상태를 더
-복잡하게 변환하는 것이다. 탐색 과제에서는 "어디를 이미 지나왔는가"를 담을 자리가 필요하지
-복잡한 변환이 필요한 것이 아닐 수 있다. XS(순환 없음, 1.4 %)가 이 읽기와 맞는다 — 기억할 자리가
-0이면 무너진다. 다만 이것은 결과에 붙인 이야기이지 시험한 명제가 아니다.
+### The parameter count does not explain it
 
-### 실행 중 있었던 일
+```
+              LSTM     training loss   success
+W  2048x1    26.2M     0.5899         24.4%
+M  1024x2    17.3M     0.7262         19.2%    1.5× fewer parameters, 5.2%p lower (2.0σ)
+N   512x2     5.5M     0.9389         14.0%
+S   512x1     3.3M     1.0171         13.0%    1.7× fewer parameters, 1.0%p lower (0.5σ)
+```
 
-슬럼이 W를 5시간 만에 다른 노드로 재큐잉했고, 슬럼 스크립트에 `--resume`이 없어 **epoch 1부터
-다시 시작했다.** 체크포인트에 옵티마이저 모멘트·`seen`·`history`가 다 있었는데도 쓰지 않았다.
-스크립트를 고쳤다 — `--resume`은 플래그가 아니라 경로를 받는 인자이므로(`type=Path`), 파일이
-있을 때만 붙인다.
+**Training loss follows the parameter order exactly (0.59 < 0.73 < 0.94 < 1.02), but success does not.**
 
-또 두 실행을 `--nodelist=bml-compute08`로 묶어 던졌다가 **20시간을 대기했다.** 다른 노드에
-GPU 4장이 놀고 있었다. 메모리 125 GB 노드에서 epoch이 2.7배 빠르다는 실측이 근거였으나,
-20시간 대기는 그 이득을 훨씬 넘는다. 노드 고정은 자리가 확실할 때만 쓸 것.
+- N and S differ 1.7× in parameters yet sit together in success.
+- W sits with L, which has the same width, rather than with M.
+- At epoch 20, seeing "loss follows the parameter order exactly", we wrote that success would too. That was wrong.
+- **Width decides, not capacity.**
+
+**The interpretation is a guess.**
+
+- Width is how much information the hidden state holds at one step; stacking layers transforms that state in more complex ways.
+- An exploration task may need room to hold "where have I already been", not complex transformations.
+- XS (no recurrence, 1.4 %) fits this reading: with zero room to remember, it collapses.
+- But this is a story attached to the result, not a tested proposition.
+
+### What happened during the runs
+
+**slurm requeued W onto another node after 5 hours, and it restarted from epoch 1.**
+
+- The slurm script had no `--resume`, so the optimizer moments, `seen` and `history` in the checkpoint went unused.
+- The script was fixed. `--resume` takes a path, not a flag (`type=Path`), so it is added only when the file exists.
+
+**We also pinned two runs with `--nodelist=bml-compute08`, and they waited 20 hours.**
+
+- Four GPUs were idle on other nodes.
+- The rationale was a measured 2.7× faster epoch on the 125 GB node, but a 20-hour wait far exceeds that gain.
+- Pin a node only when a slot there is certain.
 
 ---
 
-# 부록 Z-③. 지도교수 조언 ③에 대한 답 (2026-09-05)
+# Appendix Z-③. Answering the advisor's point (3) (2026-09-05)
 
-지도교수는 네 가지를 순서대로 보라 했고, ①②는 부록 V에서 닫혔다. ③은 두 항목이었다.
+The advisor asked us to look at four things in order. (1) and (2) were closed in Appendix V. (3) had two items.
 
-## Z-③.1 policy memory 크기 — 원인이 아니다
+## Z-③.1 Policy memory size — not the cause
 
-**실험은 답했다.** 순환망 폭이 성공률을 크게 좌우한다.
-
-```
-폭 2048 -> 512    25.2% -> 14.0%    -11.2%p   4.5σ
-깊이 2층 -> 1층    영향 없음          0.3~0.5σ
-순환 제거          1.4%              바닥
-```
-
-**그러나 이것이 논문과의 격차를 설명하지는 않는다.** VC-1 공개 코드
-(`cortexbench/habitat_vc/configs/experiments/objectnav_il.yaml`)가
-`STATE_ENCODER: {hidden_size: 2048, rnn_type: LSTM, num_recurrent_layers: 2}`이고, PR2L 본문
-4.2가 "the same LSTM-based recurrent architecture used by that work"라 했다. **논문도 2048이었을
-개연성이 높다.** 그러면 폭은 우리와 논문을 가르는 변수가 아니다.
-
-축소 실행이 논문 값에 닿는 것은 사실이나(S 13.0 %, N 14.0 %, 논문 11.6 %), 그것은 "우리가 폭을
-줄이면 논문 수치가 나온다"이지 "논문이 폭을 줄였다"가 아니다. **원인 후보에서 내린다.**
-
-**남는 것은 독립적인 발견이다** — 이 과제에서 정책의 순환 폭이 표현만큼이나 성공률을 좌우한다.
-CoT 60.2 % 대 이미지 인코더 24.2 %(표현 차이 36 %p)와, 폭 2048 대 512(11.2 %p)를 나란히 놓으면
-정책 쪽 변수의 크기를 가늠할 수 있다.
-
-## Z-③.2 demonstration 재생 방식 — 아직 안 함
-
-부록 Y.4의 설계 그대로다. 내비메시 재계산을 끄고 렌더한 데이터로 이미지 인코더를 다시 학습해
-11.6 % 부근이 나오는지 본다. 렌더 12 h + 학습 7 h + 평가 1 h.
-
-**Y.2에서 이미 약해진 후보다** — "7.5 %"를 "시연의 92.5 %가 망가졌다"로 읽은 것이 틀렸고, 실제로는
-전진 79.7 % · 회전 98.8/99.7 %에 궤적 누적 오차 중앙값 0.173 m다. 성공 반경 0.1 m라 17 cm만
-밀려도 실패로 찍히는 것이지 관찰-행동 대응이 무너진 것이 아니다.
-
-## Z-③.3 그래서 지금 남은 후보
-
-①②③이 모두 닫히거나 약해졌다.
+**The experiment gave an answer: the recurrent width strongly drives success.**
 
 ```
-평가 프로토콜      닫힘 (1-A, 1.0σ)
-평가 표본 수       닫힘 (2,000개, 1.0%p 차)
-수렴 정도          닫힘 (epoch 10에서 이미 논문 초과)
-정책 용량          원인 아님 (논문도 2048로 보임)
-재생 품질          약함, 미실행
+width 2048 -> 512      25.2% -> 14.0%    -11.2%p   4.5σ
+depth 2 -> 1 layer     no effect          0.3–0.5σ
+recurrence removed     1.4%               floor
 ```
 
-**남은 것은 우리가 아직 재현하지 않은 조건들과, CoT 경로에만 있는 변수들이다.**
+**But this does not explain the gap to the paper.**
 
-1. **CoT 조건에서 용량 실험을 반복하지 않았다.** 위 결론은 전부 이미지 인코더에서 얻었다.
-   보고서의 주 수치는 CoT(60.2 % 대 41.9 %)이고, 그 조건으로 옮겨가는지는 추론이다.
-2. **BOS 한 칸 밀림(Z.1)이 CoT 수치에 그대로 남아 있다.** 코드는 고쳤으나 재인코딩하지 않았고,
-   수정 전후 표현이 결정적 블록 기준 코사인 0.72로 다르다. 방향은 성능을 **낮추는** 쪽이라
-   격차를 키우지 줄이지 않는다.
-3. **논문이 보고한 조건 다섯 중 셋을 우리는 돌리지 않았다** — PR2L without CoT(27.8 %),
-   VC-1 + CLS(6.8 %), VC-1 + Patch Embeds(13.6 %). 특히 VC-1 + Patch는 우리 이미지 인코더와
-   구조가 가장 가깝고 같은 LSTM을 쓰므로, 우리 파이프라인으로 재현해 13.6 %가 나오는지 보는
-   것이 남은 후보 중 가장 직접적인 검사다.
+- VC-1's public code (`cortexbench/habitat_vc/configs/experiments/objectnav_il.yaml`) has `STATE_ENCODER: {hidden_size: 2048, rnn_type: LSTM, num_recurrent_layers: 2}`.
+- PR2L main text 4.2 says "the same LSTM-based recurrent architecture used by that work".
+- **The paper most likely used 2048 too.** Then width is not a variable that separates us from the paper.
 
-# 부록 C. 학습 레시피 차이 — 기울기 클리핑 (2026-09-08)
+It is true that the reduced runs reach the paper's value (S 13.0 %, N 14.0 %, paper 11.6 %). But that shows "if we shrink the width we get the paper's number", not "the paper shrank the width". **It is removed from the list of candidate causes.**
 
-## C.1 발견
+**What remains is an independent finding: in this task, the policy's recurrent width drives success about as much as the representation does.** Put side by side, they show how large the policy-side variable is:
 
-VC-1 공개 저장소의 ObjectNav 모방학습 설정
-(`cortexbench/habitat_vc/configs/experiments/objectnav_il.yaml`):
+- CoT 60.2 % vs image encoder 24.2 %: a representation difference of 36 %p;
+- width 2048 vs 512: 11.2 %p.
+
+## Z-③.2 Demonstration replay method — not yet done
+
+As designed in Appendix Y.4: retrain the image encoder on data rendered with navmesh recomputation turned off, and see whether it lands near 11.6 %. Rendering 12 h + training 7 h + evaluation 1 h.
+
+**This candidate was already weakened in Y.2.**
+
+- Reading "7.5 %" as "92.5 % of the demonstrations are broken" was wrong.
+- In fact forward steps are 79.7 % accurate and turns 98.8/99.7 %, with a median accumulated trajectory error of 0.173 m.
+- With a 0.1 m success radius, a 17 cm shift counts as failure. That does not mean the observation–action correspondence broke down.
+
+## Z-③.3 What candidates remain
+
+(1), (2) and (3) are all closed or weakened.
+
+```
+evaluation protocol       closed (1-A, 1.0σ)
+evaluation sample size    closed (2,000 episodes, 1.0%p difference)
+degree of convergence     closed (already above the paper at epoch 10)
+policy capacity           not the cause (the paper also appears to use 2048)
+replay quality            weak, not run
+```
+
+**What remains are the conditions we have not yet reproduced, and variables that exist only on the CoT path.**
+
+1. **The capacity experiment was not repeated in the CoT condition.**
+   - All the conclusions above come from the image encoder.
+   - The headline number is CoT (60.2 % vs 41.9 %); whether the result carries over to that condition is an inference.
+2. **The BOS off-by-one (Z.1) is still in the CoT number.**
+   - The code was fixed, but nothing was re-encoded.
+   - The representations before and after the fix differ, with a cosine of 0.72 on the deterministic block.
+   - The direction is to **lower** performance, so it widens the gap rather than narrowing it.
+3. **We have not run three of the paper's five reported conditions**: PR2L without CoT (27.8 %), VC-1 + CLS (6.8 %), VC-1 + Patch Embeds (13.6 %).
+   - VC-1 + Patch is structurally closest to our image encoder and uses the same LSTM.
+   - Reproducing it in our pipeline and seeing whether it gives 13.6 % is the most direct test among the remaining candidates.
+
+---
+
+# Appendix C. A difference in training recipe — gradient clipping (2026-09-08)
+
+## C.1 The finding
+
+The ObjectNav imitation-learning configuration in VC-1's public repository (`cortexbench/habitat_vc/configs/experiments/objectnav_il.yaml`):
 
 ```yaml
   BehaviorCloning:
@@ -2076,234 +2088,242 @@ VC-1 공개 저장소의 ObjectNav 모방학습 설정
     encoder_lr: 0.0001
     eps: 1.0e-5
     wd: 1.0e-6
-    clip_param: 0.2          # PPO의 ε. BC에는 비율이 없어 쓰이지 않는 잔재
-    max_grad_norm: 0.2       # 기울기 노름 클리핑 — BC에서 실제로 작동한다
+    clip_param: 0.2          # PPO's ε. BC has no ratio, so this is an unused leftover
+    max_grad_norm: 0.2       # gradient-norm clipping — this does act in BC
     use_linear_lr_decay: True
 ```
 
-**우리 `train.py`에는 기울기 클리핑이 없다.** `optimiser.step()` 앞에 `clip_grad_norm_` 호출이
-없고, 역전파한 기울기를 그대로 적용한다.
+**Our `train.py` has no gradient clipping.** There is no `clip_grad_norm_` call before `optimiser.step()`; the backpropagated gradient is applied as is.
 
-0.2는 통상값(0.5~5.0)보다 훨씬 빡빡하다.
+0.2 is much tighter than the usual values (0.5 to 5.0).
 
-**곁가지로 AdamW의 eps도 다르다** — VC-1은 `1.0e-5`, 우리는 설정하지 않아 PyTorch 기본값
-`1e-8`이다. 1,000배 차이이며 eps가 크면 분모가 커져 유효 학습률이 낮아진다. 같은 방향이지만
-클리핑보다 영향은 작을 것으로 본다.
+**AdamW's eps also differs.**
 
-`lr 1e-4`(PR2L이 VC-1의 1e-3에서 바꿈)와 `wd 1e-6`은 우리와 일치한다.
+- VC-1 uses `1.0e-5`; we did not set it, so it is PyTorch's default `1e-8`. That is a factor of 1,000.
+- A larger eps enlarges the denominator and lowers the effective learning rate.
+- It pushes the same way as clipping, but we expect a smaller effect.
 
-## C.2 왜 우리 성공률을 올렸을 수 있나
+`lr 1e-4` (PR2L changed it from VC-1's 1e-3) and `wd 1e-6` match ours.
 
-> **2026-09-08 정정.** 이 절은 처음에 "기울기 노름을 0.2로 자르면 한 번의 갱신이 움직일 수
-> 있는 거리에 상한이 걸린다"고 적었다. **Adam에서는 그렇지 않다.** 아래가 옳은 설명이며,
-> 이 정정이 C1에 대한 예측을 낳았고 그 예측이 맞았다(C.6).
+## C.2 Why it could have raised our success rate
 
-Adam의 갱신은 `lr × m̂/(√v̂ + ε)`이다. `m`은 기울기의 이동평균, `v`는 기울기 제곱의
-이동평균이므로, **기울기를 전부 `c`배 하면 분자와 분모가 함께 `c`배가 되어 비율이 변하지
-않는다.** 즉 Adam은 기울기의 절대 크기를 스스로 정규화하며, 보폭은 크기가 아니라 방향의
-일관성이 정한다. 클리핑은 기울기를 상수배 축소하는 연산이므로 **`ε`이 무시할 만큼 작으면
-갱신을 거의 바꾸지 못한다.**
+> **Correction, 2026-09-08.** This section first said that "clipping the gradient norm at 0.2 caps how far one update can move". **That is not so with Adam.** Below is the right explanation. This correction produced a prediction about C1, and that prediction came true (C.6).
 
-`ε`이 그 성질을 깨는 지점이다.
+Adam's update is `lr × m̂/(√v̂ + ε)`.
+
+- `m` is a moving average of the gradient and `v` a moving average of its square.
+- So **scaling every gradient by `c` scales numerator and denominator alike, leaving the ratio unchanged.**
+- Adam therefore normalises away the gradient's absolute size; the step length is set by the consistency of the direction, not its size.
+- Clipping scales the gradient down by a constant, so **when `ε` is negligible it barely changes the update.**
+
+`ε` is where that property breaks.
 
 ```
-√v̂ ≫ ε    갱신 ≈ lr × m̂/√v̂     기울기 크기와 무관       ← Adam 본래 거동
-√v̂ ≪ ε    갱신 ≈ lr × m̂/ε      기울기 크기에 비례       ← SGD에 가까워짐
+√v̂ ≫ ε    update ≈ lr × m̂/√v̂     independent of gradient size   ← Adam's own behaviour
+√v̂ ≪ ε    update ≈ lr × m̂/ε      proportional to gradient size  ← closer to SGD
 ```
 
-`ε`을 1e-8에서 1e-5로 1,000배 키우면 두 번째 영역이 넓어지고, **그제서야 클리핑이 갱신을
-실제로 자른다.** 두 설정은 독립적으로 더해지는 것이 아니라 **상호작용한다** — `ε`은 클리핑이
-물릴 수 있는 조건을 만들고, 클리핑은 그 조건 아래서 보폭을 깎는다.
+- Raising `ε` 1,000× from 1e-8 to 1e-5 widens the second regime, and **only then does clipping actually cut the update.**
+- The two settings do not add independently; they **interact**. `ε` creates the conditions in which clipping can bite, and clipping shortens the step under those conditions.
 
-따라서 우리 쪽이 더 깊이 학습된다는 방향 자체는 유지되지만, 원인은 "상한이 없어서"가 아니라
-**두 설정이 함께 빠져 있어서**다. 실제로 우리 학습 정확도는 93~95 %에 이르렀다.
+So the direction "ours trains more deeply" stands, but the cause is not "there is no cap". It is **that both settings are missing together**. Our training accuracy did in fact reach 93–95 %.
 
-**이 후보는 지금까지 세운 필터를 통과하는 몇 안 되는 것이다.**
+**This candidate is one of the few to pass the filters set so far.**
 
-* 학습 레시피이므로 **CoT와 이미지 인코더에 똑같이 작용**한다. 두 조건이 나란히 2배 오른
-  관측과 맞는다.
-* 방향이 맞다 — 클리핑이 없으면 더 학습되고, 더 학습되면 성공률이 오른다.
-* **PR2L이 물려받았을 근거가 명시적이다.** 부록 C.2가 VC-1과 다르게 한 것 일곱 가지를
-  열거하는데 클리핑은 없고, 본문은 "the same optimizer, scheduler, and **associated
-  hyperparameters** as Majumdar et al."이라 적는다. `max_grad_norm`은 그 안에 든다.
+* It is a training recipe, so it **acts equally on CoT and the image encoder**. That fits the observation that both conditions rose 2× together.
+* The direction is right: without clipping the policy trains more, and more training raises success.
+* **There is explicit evidence that PR2L inherited it.**
+  - Appendix C.2 lists seven things done differently from VC-1, and clipping is not among them.
+  - The main text says "the same optimizer, scheduler, and **associated hyperparameters** as Majumdar et al.", and `max_grad_norm` falls within that.
 
-용량 가설과 대비된다 — 용량은 VC-1 코드가 2048을 쓰는 것이 확인되어 후보에서 내려갔지만,
-클리핑은 **VC-1이 쓰고 우리가 쓰지 않는다**는 것이 양쪽 모두 확인된다.
+It contrasts with the capacity hypothesis.
 
-## C.3 설계
+- Capacity dropped out as a candidate once VC-1's code was confirmed to use 2048.
+- For clipping, both sides are confirmed: **VC-1 uses it and we do not**.
 
-조건은 **이미지 인코더**. 이유는 부록 X.3과 같다 — 재인코딩 불필요, 80 GB라 빠름, VLM
-체크포인트 변종으로 설명되지 않는 유일한 격차.
+## C.3 Design
 
-| 실행 | max_grad_norm | AdamW eps | 비고 |
+The condition is the **image encoder**, for the same reasons as Appendix X.3:
+
+- no re-encoding needed;
+- 80 GB, so fast;
+- the only gap that a VLM checkpoint variant cannot explain.
+
+| Run | max_grad_norm | AdamW eps | Note |
 |---|---|---|---|
-| 기준 | 없음 | 1e-8 | 현재. **500 에피소드 25.2 % 이미 있음** (2000 에피소드로는 24.2 %) |
-| **기준′** | 없음 | 1e-8 | **시드만 다른 재실행** |
-| **C1** | 0.2 | 1e-8 | 클리핑만 |
-| **C2** | 없음 | 1e-5 | eps만 |
-| **C3** | 0.2 | 1e-5 | 둘 다 = VC-1 레시피 |
+| base | none | 1e-8 | current. **25.2 % on 500 episodes already exists** (24.2 % on 2,000) |
+| **base′** | none | 1e-8 | **rerun with only the seed changed** |
+| **C1** | 0.2 | 1e-8 | clipping only |
+| **C2** | none | 1e-5 | eps only |
+| **C3** | 0.2 | 1e-5 | both = the VC-1 recipe |
 
-**C1과 C2를 나누는 것이 핵심이다.** 한 번에 둘을 바꾸면 어느 쪽이 효과인지 가릴 수 없다.
-부록 X의 S가 폭과 깊이를 동시에 줄여 나중에 2x2 격자를 다시 채워야 했던 것과 같은 실수다.
+**Separating C1 and C2 is the key.** Changing both at once would make it impossible to tell which one has the effect. That is the same mistake as Appendix X's S, which shrank width and depth together and later forced a 2x2 grid to be filled in.
 
-**기준′도 빠뜨릴 수 없다.** 용량 실험에서 시드만 바꿔도 2.6 %p(1.0σ)가 움직였다. 그보다 작은
-차이는 읽을 수 없다.
+**base′ cannot be left out either.** In the capacity experiment, changing only the seed moved the result by 2.6 %p (1.0σ). Smaller differences than that cannot be read.
 
-## C.4 판정 기준 (실행 전에 못박는다)
+## C.4 Criteria (fixed before running)
 
 ```
-③ |기준 - 기준′| 이 |기준 - C3| 만큼 크다   -> 검정력 부족. 아무것도 읽을 수 없다   <- 먼저
-① C3가 11.6 % 부근(±3 %p)                  -> 레시피 차이가 격차를 설명한다
-② C1만 크게 떨어진다                        -> 클리핑이 주범
-② C2만 크게 떨어진다                        -> eps가 주범
-④ 셋 다 24 % 근처                          -> 레시피는 원인이 아니다. 후보에서 제외
+(3) |base - base′| is as large as |base - C3|   -> underpowered. Nothing can be read   <- first
+(1) C3 near 11.6 % (±3 %p)                     -> the recipe difference explains the gap
+(2) only C1 drops a lot                        -> clipping is the culprit
+(2) only C2 drops a lot                        -> eps is the culprit
+(4) all three near 24 %                        -> the recipe is not the cause. Drop it
 ```
 
-**실행 전에 못박은 예측** (`merge_recipe.py` 상단 주석에 기록): C.2의 메커니즘이 옳다면
-**C3 ≫ C1**이어야 한다. 즉 클리핑만 켠 C1은 기준과 구분되지 않아야 한다. C1이 C3만큼
-떨어지면 C.2의 읽기가 틀린 것이다. 이 예측은 ②의 "클리핑이 주범"과 정면으로 어긋나므로,
-어느 쪽이든 반증 가능한 형태다.
+**A prediction fixed before running** (recorded in the comment at the top of `merge_recipe.py`):
 
-## C.5 비용
+- If the mechanism in C.2 is right, then **C3 ≫ C1**: C1, with clipping only, must be indistinguishable from base.
+- If C1 drops as much as C3, the reading in C.2 is wrong.
+- The prediction directly contradicts (2)'s "clipping is the culprit", so either way it can be refuted.
+
+## C.5 Cost
 
 ```
-학습 4회 (기준′·C1·C2·C3) x 약 4시간   GPU 4장 병렬이면 4시간
-평가 4회 x 500 에피소드                약 1.5시간
-합계 약 6시간
+training    4 runs (base′, C1, C2, C3) x about 4 h    4 h on 4 GPUs in parallel
+evaluation  4 runs x 500 episodes                     about 1.5 h
+total       about 6 h
 ```
 
-코드 변경은 세 줄 — `optimiser.step()` 앞의 `clip_grad_norm_`, `AdamW(..., eps=...)`, 그리고 두
-값을 CLI 인자와 체크포인트에 넣기(`evaluate.py`가 체크포인트에서 정책을 재구성하므로).
+The code change is three lines:
 
-## C.6 결과 — 다섯 실행 완료 (2026-09-09)
+- `clip_grad_norm_` before `optimiser.step()`;
+- `AdamW(..., eps=...)`;
+- both values as CLI arguments and in the checkpoint (`evaluate.py` rebuilds the policy from the checkpoint).
 
-전부 이미지 인코더 조건, 500 에피소드 층화 부분집합, 40 epoch 최종 체크포인트.
+## C.6 Results — all five runs finished (2026-09-09)
 
-| 실행 | clip | eps | 시드 | 성공률 | SPL | 자발적 정지 |
+All in the image-encoder condition, on the 500-episode stratified subset, with the final epoch-40 checkpoint.
+
+| Run | clip | eps | seed | success | SPL | self-stop |
 |---|---|---|---|---|---|---|
-| 기준 | 없음 | 1e-8 | 0 | **25.2 %** | 0.110 | 76.4 % |
-| 기준′ | 없음 | 1e-8 | 1 | **24.8 %** | — | — |
+| base | none | 1e-8 | 0 | **25.2 %** | 0.110 | 76.4 % |
+| base′ | none | 1e-8 | 1 | **24.8 %** | — | — |
 | C1 | 0.2 | 1e-8 | 0 | **25.0 %** | 0.112 | 73.2 % |
-| C2 | 없음 | 1e-5 | 0 | **25.0 %** | 0.115 | 72.8 % |
+| C2 | none | 1e-5 | 0 | **25.0 %** | 0.115 | 72.8 % |
 | C3 | 0.2 | 1e-5 | 0 | **13.6 %** | 0.063 | 52.8 % |
-| 논문 Table 3 | — | — | — | 11.6 % | | |
+| paper Table 3 | — | — | — | 11.6 % | | |
 
-### 판정 (C.4의 순서대로)
+### Verdict (in the order of C.4)
 
-**③ 통과.** 시드만 바꾼 차이 0.4 %p에 대해 레시피 차이는 11.6 %p — **29배**다. 나머지를
-읽을 수 있다.
-
-```
-시드   |기준 − 기준′|    +0.4 %p   ±2.74p   0.1σ
-레시피 |기준 − C3|      +11.6 %p   ±2.47p   4.7σ
-C3 − 논문                +2.0 %p   ±1.69p   1.2σ
-```
-
-**① 성립.** C3(13.6 %)와 논문(11.6 %)은 **1.2σ**로 구분되지 않는다. 기준에서 논문까지의
-격차 13.6 %p 중 **11.6 %p (85 %)** 를 이 레시피 하나가 덮는다.
-
-**② 분해 — 순수한 상호작용이다.**
+**(3) passes.** Against the 0.4 %p from changing only the seed, the recipe difference is 11.6 %p, **29×**. The rest can be read.
 
 ```
-클리핑만  +0.2 %p   0.1σ    ← 구분 불가
-eps만     +0.2 %p   0.1σ    ← 구분 불가
-단독의 합 +0.4 %p
-둘 다    +11.6 %p   4.7σ    ← 단독 합의 29배
+seed    |base − base′|    +0.4 %p   ±2.74p   0.1σ
+recipe  |base − C3|      +11.6 %p   ±2.47p   4.7σ
+C3 − paper                +2.0 %p   ±1.69p   1.2σ
 ```
 
-**두 설정 중 어느 것도 혼자서는 아무 일도 하지 않는다.** 함께 켜야만 효과가 나타나며, 이는
-C.2가 실행 전에 예측한 메커니즘 그대로다 — `ε`이 커야 Adam의 분모에서 `√v̂`을 밀어내고,
-그제서야 갱신이 기울기 크기에 비례하게 되어 클리핑이 물린다. 예측은 `merge_recipe.py`
-주석에 실행 전 기록돼 있고, 원래의 판정 기준 ②("클리핑이 주범" / "eps가 주범")를 **양쪽 다
-기각**하는 형태였으므로 반증 가능했다.
+**(1) holds.** C3 (13.6 %) and the paper (11.6 %) are indistinguishable at **1.2σ**. Of the 13.6 %p gap from base to the paper, this one recipe covers **11.6 %p (85 %)**.
 
-학습 곡선도 같은 답을 냈다(동일 epoch 22):
+**(2) Decomposition — a pure interaction.**
 
 ```
-기준    손실 1.0200   정확도 76.7 %
-C1      손실 1.0430   정확도 76.3 %     클리핑만 — 거의 동일
-C3      손실 1.3532   정확도 70.3 %     둘 다 — 확연히 다름
+clip only        +0.2 %p   0.1σ    ← indistinguishable
+eps only         +0.2 %p   0.1σ    ← indistinguishable
+sum of singles   +0.4 %p
+both            +11.6 %p   4.7σ    ← 29× the sum of the singles
 ```
 
-### 이것이 뜻하는 것
+**Neither setting does anything on its own.** The effect appears only with both on.
 
-이미지 인코더 조건에서 **우리가 논문의 2.17배였던 이유는 VC-1의 학습 레시피 두 항목을 함께
-빠뜨렸기 때문이다.** 되돌려 놓으면 논문 수치가 나온다.
+- This is exactly the mechanism C.2 predicted before the runs.
+- `ε` must be large to push `√v̂` out of Adam's denominator; only then does the update become proportional to gradient size, and clipping bites.
+- The prediction was recorded in the `merge_recipe.py` comment before running. It **rejected both** of the original criterion (2)'s options ("clipping is the culprit" / "eps is the culprit"), so it was falsifiable.
 
-이 후보는 지금까지 조사한 것들과 성격이 다르다. 부록 X의 용량 가설은 수치로는 비슷하게
-착지했지만 VC-1 코드가 2048을 쓰는 것이 확인되어 문서적 근거가 무너졌다. 여기서는 반대로
-**VC-1이 쓰고 우리가 쓰지 않았다는 것이 양쪽 모두 코드로 확인**되고, 메커니즘이 사전 예측을
-낳았으며, 그 예측이 맞았다.
-
-**주의 — 기준′은 GPU가 다르다.** 기준은 3090, 기준′은 5090에서 학습했으므로 시드와 GPU가
-섞여 있다. 이는 측정된 잡음을 **넓히는** 방향이므로 ③을 느슨하게가 아니라 엄격하게 만든다.
-0.4 %p로 통과했으니 시드 단독 잡음은 그보다도 작다.
-
-### 남은 검사 — CoT 조건
-
-이 결론은 아직 **이미지 인코더 한 조건**에서만 확인됐다. 레시피는 조건과 무관한 학습 설정
-이므로 CoT에도 같게 작용해야 하는데, 비율이 맞지 않는다.
+The learning curves gave the same answer (all at epoch 22):
 
 ```
-                이미지    CoT     비율
-우리            25.2 %   60.2 %   2.39배
-논문            11.6 %   41.9 %   3.61배
+base    loss 1.0200   accuracy 76.7 %
+C1      loss 1.0430   accuracy 76.3 %     clipping only — almost identical
+C3      loss 1.3532   accuracy 70.3 %     both — clearly different
 ```
 
-레시피 효과가 조건에 무관하게 균일하다면(×0.540) CoT는 **32.5 %** 로 내려가야 하고, 이는
-논문의 41.9 %와 맞지 않는다. 따라서 CoT에 레시피를 적용하는 실험은 확인이 아니라 **반증
-가능한 검사**다.
+### What this means
+
+In the image-encoder condition, **we were 2.17× the paper because we had left out two items of VC-1's training recipe together.** Putting them back gives the paper's number.
+
+This candidate differs in kind from the ones investigated so far.
+
+- Appendix X's capacity hypothesis landed at a similar number, but its documentary support collapsed once VC-1's code was confirmed to use 2048.
+- Here it is the reverse:
+  - **both sides are confirmed in code: VC-1 uses these settings and we did not**;
+  - the mechanism produced a prediction in advance;
+  - the prediction came true.
+
+**Caution — base′ ran on a different GPU.**
+
+- base trained on a 3090 and base′ on a 5090, so seed and GPU are confounded.
+- That **widens** the measured noise, which makes (3) stricter, not looser.
+- It passed at 0.4 %p, so the noise from the seed alone is smaller still.
+
+### Remaining check — the CoT condition
+
+This conclusion has so far been confirmed in **only one condition, the image encoder**. The recipe is a training setting independent of condition, so it should act the same way on CoT. But the ratios do not line up.
 
 ```
-CoT ≈ 32 %   ->  레시피는 균일하게 작용한다. CoT 격차에는 별도 원인이 더 있다
-CoT ≈ 42 %   ->  레시피가 조건별로 다르게 작용한다. 예측이 틀렸고 설명을 다시 짜야 한다
+                image    CoT      ratio
+ours            25.2 %   60.2 %   2.39×
+paper           11.6 %   41.9 %   3.61×
 ```
 
-## C.7 CoT·no-CoT에 레시피를 적용한 결과 (2026-09-14)
+If the recipe effect were uniform across conditions (×0.540), CoT should drop to **32.5 %**, which does not match the paper's 41.9 %. So applying the recipe to CoT is not a confirmation but **a falsifiable test**.
 
-두 조건 모두 `cot_fixed`/`nocot` 인코딩(BOS 수정 후), 클리핑 0.2 · eps 1e-5, 40 epoch, 500
-에피소드 층화 부분집합. 집계는 `merge_campaign.py`. 두 실행의 샤드 파일이 에피소드 목록과
-필드 구성을 공유하므로, 합산 전에 md5로 서로 다른 파일임을 확인했다.
+```
+CoT ≈ 32 %   ->  the recipe acts uniformly. The CoT gap has an additional cause
+CoT ≈ 42 %   ->  the recipe acts differently by condition. The prediction was wrong and the explanation must be rebuilt
+```
 
-| 조건 | 성공률 | SPL | 자발적 정지 | 논문 Table 3 | 논문과의 차이 |
+## C.7 Applying the recipe to CoT and no-CoT (2026-09-14)
+
+Setup:
+
+- both conditions use the `cot_fixed`/`nocot` encodings (after the BOS fix);
+- clipping 0.2 · eps 1e-5, 40 epochs;
+- the 500-episode stratified subset;
+- aggregated with `merge_campaign.py`.
+
+The two runs' shard files share the episode list and field layout, so before combining them we confirmed with md5 that they are different files.
+
+| Condition | success | SPL | self-stop | paper Table 3 | difference from paper |
 |---|---|---|---|---|---|
-| CoT + 레시피 | **47.4 %** | 0.256 | 55.4 % | 41.9 % | +5.5 %p, 2.2σ |
-| no-CoT + 레시피 | **46.6 %** | 0.248 | 54.6 % | 27.8 % | **+18.8 %p, 7.7σ** |
+| CoT + recipe | **47.4 %** | 0.256 | 55.4 % | 41.9 % | +5.5 %p, 2.2σ |
+| no-CoT + recipe | **46.6 %** | 0.248 | 54.6 % | 27.8 % | **+18.8 %p, 7.7σ** |
 | CoT − no-CoT | **+0.8 %p, 0.3σ** | | | +14.1 %p | |
 
-### ① 곱셈 모형 예측은 반증됐고, 덧셈 모형이 맞았다
+### (1) The multiplicative prediction is refuted; the additive model fits
 
-C.6이 세운 예측(×0.540 → 32.5 %)은 47.4 %와 **4.9σ** 떨어져 기각된다. 대신 레시피가 깎는
-**절대량**이 두 조건에서 같다.
-
-```
-              레시피 없음   적용 후    절대 효과
-이미지 인코더   25.2 %  →   13.6 %    −11.6 %p
-CoT            60.2 %  →   47.4 %    −12.8 %p      두 효과의 차이 1.2 %p, 0.3σ
-```
-
-클리핑과 eps는 학습이 얼마나 진행되는지를 제한하는 설정이지 표현의 품질에 비례해 작용할
-이유가 없으므로, 덧셈 모형이 메커니즘과도 맞는다. 곱셈 모형을 고른 것은 근거 없는 선택이었다.
-
-### ② CoT는 no-CoT보다 나을 것이 없다 — 이것이 새로운 격차다
-
-논문은 "Why or why not?"을 붙이면 성공률이 27.8 % → 41.9 %로 **14.1 %p** 오른다고 보고한다.
-PR2L의 핵심 주장이다. 우리 재현에서는 **0.8 %p (0.3σ)** 로 사라진다. no-CoT가 논문보다
-**18.8 %p (7.7σ)** 높고, 이것이 레시피 이후 남은 격차의 대부분이다.
-
-샤드별로 봐도 네 샤드 모두 두 조건이 붙어 있다(36.6/33.3, 49.6/52.0, 49.2/53.3, 50.8/50.8).
-물체별·거리별 분해도 같다.
+C.6's prediction (×0.540 → 32.5 %) is **4.9σ** from 47.4 % and is rejected. Instead, the recipe removes the same **absolute amount** in both conditions.
 
 ```
-거리     2-4 m          4-6 m          6+ m
-CoT      68 % (111)     60 % (133)     32 % (256)
-no-CoT   72 % (111)     59 % (133)     29 % (256)
+               no recipe   with recipe   absolute effect
+image encoder   25.2 %  →   13.6 %       −11.6 %p
+CoT             60.2 %  →   47.4 %       −12.8 %p      the two effects differ by 1.2 %p, 0.3σ
 ```
 
-### ③ 유력한 원인 — 최소 생성 길이가 no-CoT를 CoT로 만든다
+The additive model also fits the mechanism.
 
-인코딩 매니페스트에 저장된 표본 답변을 보면, **"Why or why not?"이 없는데도 no-CoT의 답이
-이유를 설명한다.**
+- Clipping and eps limit how far training proceeds. There is no reason for them to act in proportion to the quality of the representation.
+- Choosing the multiplicative model was an unfounded choice.
+
+### (2) CoT is no better than no-CoT — this is a new gap
+
+The paper reports that adding "Why or why not?" raises success from 27.8 % to 41.9 %, **14.1 %p**. That is PR2L's core claim.
+
+- In our reproduction it vanishes to **0.8 %p (0.3σ)**.
+- no-CoT sits **18.8 %p (7.7σ)** above the paper, and that is most of the gap left after the recipe.
+
+The two conditions are close in all four shards (36.6/33.3, 49.6/52.0, 49.2/53.3, 50.8/50.8). The breakdowns by object and by distance look the same.
+
+```
+distance  2-4 m          4-6 m          6+ m
+CoT       68 % (111)     60 % (133)     32 % (256)
+no-CoT    72 % (111)     59 % (133)     29 % (256)
+```
+
+### (3) A likely cause — the minimum generation length turns no-CoT into CoT
+
+The sample answers stored in the encoding manifest show that **no-CoT's answers explain reasons even without "Why or why not?"**
 
 ```
 CoT     Yes, a tv_monitor would be found here because it is a living room. It is common for
@@ -2314,440 +2334,494 @@ no-CoT  No, there is no plant found in the image. The image contains a dining ro
         table, chairs, and a window, but no plants are visible.
 ```
 
-`MIN_NEW_TOKENS = 32`가 두 조건에 똑같이 걸려 있다(`vlm_features.py`). "Yes." 한 단어로 끝날
-질문에 32토큰을 강제하면 모델은 무엇이든 더 써야 하고, 그 내용은 장면 묘사와 근거가 된다.
-나머지는 "Would a tv_monitor be found in a kitchen? No..."처럼 스스로 질문을 이어 가거나
-"(interrogative) (ro) (best)" 같은 퇴행 출력이다. 즉 우리 no-CoT는 **질문만 짧을 뿐 생성은
-CoT와 같은 길이의 설명**이다.
+`MIN_NEW_TOKENS = 32` applies equally to both conditions (`vlm_features.py`).
 
-논문 부록 C.2 PR2L 4의 "32–48 new tokens"가 no-CoT 조건에도 적용됐는지는 **논문이 밝히지
-않는다.** 논문이 no-CoT에서 짧은 생성을 허용했다면 그 조건의 표현에는 추론이 거의 없고,
-그것이 27.8 %와 41.9 %를 가른 차이일 수 있다. **아직 가설이다.**
+- Forcing 32 tokens on a question that would end with a one-word "Yes." makes the model write more of something, and that content becomes scene description and justification.
+- The rest either continues with its own questions, as in "Would a tv_monitor be found in a kitchen? No...", or degenerates, as in "(interrogative) (ro) (best)".
+- So our no-CoT has **a shorter question, but generation that is an explanation as long as CoT's**.
 
-> **2026-09-14 정정 — 논문 원문 재확인.** 위 문단의 "밝히지 않는다"는 과한 표현이었다.
-> 부록 C.2는 이 설정을 조건별이 아니라 **"For PR2L-specific design choices" 목록**에 넣었다.
+**The paper does not say** whether Appendix C.2 PR2L 4's "32–48 new tokens" also applied to no-CoT.
+
+- If the paper allowed short generations for no-CoT, that condition's representation would contain almost no reasoning.
+- That could be the difference that separated 27.8 % from 41.9 %.
+- **It is still a hypothesis.**
+
+> **Correction, 2026-09-14 — the original rechecked.** "Does not say" in the paragraph above overstated it. Appendix C.2 puts this setting not under any one condition but in the **"For PR2L-specific design choices" list**.
 >
-> > "4. For generating text in response to our task-relevant prompt, we use sample-based decoding
-> > with fixed random seed prior to the decoding with temperature 0.4 and 32 − 48 new tokens
-> > generated."
+> > "4. For generating text in response to our task-relevant prompt, we use sample-based decoding with fixed random seed prior to the decoding with temperature 0.4 and 32 − 48 new tokens generated."
 >
-> 그리고 no-CoT 조건은 본문 4.3에서 **프롬프트의 뒷부분만 뺀 것**으로만 정의된다.
+> And main text 4.3 defines the no-CoT condition only as **the prompt with its second part removed**.
 >
 > > "we train PR2L policies both with and without the second part of the prompt."
 >
-> 조건 간 차이로 적힌 것이 프롬프트뿐이므로, **가장 충실한 읽기는 32–48이 두 조건 모두에
-> 적용됐다는 것**이고 우리 구현이 그 읽기다. 조건별 예외는 어디에도 적혀 있지 않다(Listing 2의
-> "Any other generation parameters (min / max tokens, temp, etc)"도 일반 서술이다).
+> The prompt is the only difference written between the conditions.
 >
-> 따라서 "논문은 no-CoT에서 짧게 생성했을 것"이라는 가설은 **원문과 어긋나는 가정**이 된다.
-> 최소 길이를 없앤 no-CoT 실험은 여전히 "생성 길이가 성공률을 좌우하는가"를 보는 **진단용
-> 절제 실험**으로는 의미가 있지만, **논문이 한 일을 재현하는 실험은 아니며** 결과가 27.8 %
-> 근처로 떨어져도 "논문의 27.8 %가 왜 나왔는가"를 설명하지 못한다 — 논문은 32–48로 그 수치를
-> 얻었기 때문이다.
+> - So **the most faithful reading is that 32–48 applied to both conditions**, and that is how we implemented it.
+> - No per-condition exception is written anywhere. Listing 2's "Any other generation parameters (min / max tokens, temp, etc)" is also a general statement.
 >
-> **2026-09-15 재정정 — 위 정정이 과했다.** no-CoT의 생성 길이는 논문 어디에도 적혀 있지 않다. 부록
-> C.2 PR2L 4는 32–48을 **"our task-relevant prompt"에 대한 생성**으로 적는다.
+> So the hypothesis "the paper generated short answers for no-CoT" becomes **an assumption that contradicts the original**.
 >
-> > "4. For generating text in response to **our task-relevant prompt**, we use sample-based decoding
-> > with fixed random seed prior to the decoding with temperature 0.4 and 32 − 48 new tokens generated."
+> - A no-CoT experiment with the minimum removed is still meaningful as a **diagnostic ablation** of "does generation length drive success?".
+> - But **it does not reproduce what the paper did**.
+> - Even if it lands near 27.8 %, it cannot explain why the paper got 27.8 %, because the paper got that number with 32–48.
 >
-> 그리고 본문 §4.3이 정한 그 프롬프트는 CoT 문장이다.
+> **Re-correction, 2026-09-15 — the correction above went too far.** The generation length for no-CoT is written nowhere in the paper. Appendix C.2 PR2L 4 states 32–48 as **the generation for "our task-relevant prompt"**.
+>
+> > "4. For generating text in response to **our task-relevant prompt**, we use sample-based decoding with fixed random seed prior to the decoding with temperature 0.4 and 32 − 48 new tokens generated."
+>
+> And the prompt that main text §4.3 fixes is the CoT sentence.
 >
 > > "For Habitat, we choose the prompt "Would a [target object] be found here? Why or why not?""
 >
-> 논문은 이 표현을 설정마다 "고른 그 프롬프트"를 가리키는 데 쓴다 — 부록 D는 "What room is this?"를
-> "our task-relevant prompt"라고 부른다. no-CoT는 그 프롬프트에서 뒷부분을 뺀 **절제 실험**으로만 등장하고
-> 생성 설정은 따로 적히지 않는다. 따라서 **두 읽기가 모두 가능하다**: (가) 32–48이 PR2L 공통 설정이라 두
-> 조건에 적용됐다, (나) 32–48은 CoT 프롬프트의 설정이고 no-CoT의 생성 길이는 미명시다. 앞의 "원문과
-> 어긋나는 가정"이라는 판정은 (가)만 옳다고 본 것이어서 틀렸다. no-CoT의 최소 길이는 **논문 미명시 사항**이고,
-> 최소 길이를 없앤 no-CoT 실험은 사양 이탈이 아니라 (나)의 읽기를 따르는 실험이다.
+> The paper uses this phrase to refer to "the prompt chosen" in each setting: Appendix D calls "What room is this?" "our task-relevant prompt". no-CoT appears only as **an ablation** that removes the second part of that prompt, and its generation settings are not written separately.
+>
+> So **both readings are possible**:
+>
+> - (a) 32–48 is a shared PR2L setting and applied to both conditions;
+> - (b) 32–48 is the CoT prompt's setting, and no-CoT's generation length is unstated.
+>
+> The earlier verdict, "an assumption that contradicts the original", held only reading (a) to be right, and so was wrong. no-CoT's minimum length is **not stated in the paper**. A no-CoT experiment with the minimum removed is not a deviation from the specification; it follows reading (b).
 
-### ④ 판별 실험 (미실행)
+### (4) A discriminating experiment (not run)
 
 ```
-no-CoT 재인코딩, 최소 생성 길이 제거 (min_new_tokens 0, max 48 유지)
-  → no-CoT ≈ 28~35 %   : 최소 길이가 원인. CoT 효과가 복원된다
-  → no-CoT ≈ 46 %      : 원인이 아니다. 다른 곳을 찾아야 한다
+re-encode no-CoT with the minimum generation length removed (min_new_tokens 0, max 48 kept)
+  → no-CoT ≈ 28–35 %   : the minimum length is the cause; the CoT effect is restored
+  → no-CoT ≈ 46 %      : it is not the cause; look elsewhere
 ```
 
-비용은 no-CoT 인코딩 한 번(약 77 GPU시간, 짧은 답이면 그보다 적음)과 학습·평가다. 인코딩
-전에 **표본 수백 프레임으로 답변 길이 분포만 먼저 뽑아** 가설이 성립하는지 싸게 확인할 수
-있다 — 짧은 답이 대부분 "Yes."/"No." 수준이면 진행할 가치가 있다.
+The cost is one no-CoT encoding (about 77 GPU-hours, less if answers are short) plus training and evaluation.
 
-### ⑤ 싼 확인 결과 — 최소 길이가 no-CoT 답을 네 배로 늘린다 (2026-09-14, 작업 16076)
+Before encoding, the hypothesis can be checked cheaply by **first sampling only the answer-length distribution on a few hundred frames**. If short answers are mostly at the level of "Yes."/"No.", it is worth going ahead.
 
-학습 궤적 40개에서 5장씩, 같은 200프레임에 같은 프레임 시드로 네 방식으로 물었다
-(`probe_answer_length.py`, rtx2080 두 장에 float16 분할 — 인코딩의 bfloat16과 개별 표본은 다를
-수 있으나 네 설정이 공유한다).
+### (5) The cheap check — the minimum length makes no-CoT answers four times longer (2026-09-14, job 16076)
 
-| 설정 | 평균 토큰 | 중앙 | ≤10 | 32 미만 | 48 도달 | 이유 어휘 | 2문장 이상 |
+We asked about the same 200 frames, 5 from each of 40 training trajectories, in four ways with the same per-frame seeds (`probe_answer_length.py`).
+
+- It ran split over two rtx2080 cards in float16.
+- Individual samples may differ from the encoding's bfloat16, but all four settings share the same setup.
+
+| Setting | mean tokens | median | ≤10 | under 32 | reaches 48 | reason words | 2+ sentences |
 |---|---|---|---|---|---|---|---|
-| no-CoT, 최소 0 | **10.6** | 11 | 17 % | 100 % | 0 % | **0 %** | **0 %** |
-| no-CoT, 최소 32 (인코딩과 같음) | 39.6 | 38 | 0 % | 0 % | 21 % | 13.5 % | **99.5 %** |
-| CoT, 최소 0 | 19.0 | 16 | 15 % | 88.5 % | 1.5 % | 60.5 % | 1.5 % |
-| CoT, 최소 32 (인코딩과 같음) | 43.4 | 46 | 0 % | 0 % | 47.5 % | 67 % | 90 % |
+| no-CoT, min 0 | **10.6** | 11 | 17 % | 100 % | 0 % | **0 %** | **0 %** |
+| no-CoT, min 32 (as encoded) | 39.6 | 38 | 0 % | 0 % | 21 % | 13.5 % | **99.5 %** |
+| CoT, min 0 | 19.0 | 16 | 15 % | 88.5 % | 1.5 % | 60.5 % | 1.5 % |
+| CoT, min 32 (as encoded) | 43.4 | 46 | 0 % | 0 % | 47.5 % | 67 % | 90 % |
 
-(이유 어휘: because · since · due to · typically · usually · common 등. 문장 수: `.!?` 기준.)
+(Reason words: because · since · due to · typically · usually · common, etc. Sentences counted by `.!?`.)
 
-**가설의 전제는 성립한다.** 스스로 멈추게 두면 no-CoT의 답은 **200개 전부 한 문장, 평균 10.6
-토큰**("No, it's not mentioned in the image.")이고 이유가 하나도 없다. 32토큰을 강제하면 99.5 %가
-두 문장 이상이 되고, 덧붙는 내용은 장면 묘사("The image only describes a hardwood floor,
-furniture, and various objects in the room. There is no mention of a bed.")이거나 퇴행 출력
-("v.set(0, 0, 0)", "(3, 177) (100, 185)")이다.
+**The hypothesis's premise holds.**
 
-**다만 no-CoT에 강제로 덧붙는 것은 인과 추론이 아니라 장면 묘사다.** 이유 어휘는 13.5 %로 CoT의
-67 %에 한참 못 미친다. 따라서 최소 길이가 no-CoT를 "CoT로 만든다"는 C.7 ③의 표현은 과하다.
-정확히는 **답에 장면 묘사를 붙여 표현이 담는 내용을 CoT 쪽으로 끌어올린다.** 성공률이 같다는
-관측과 함께 읽으면, 정책에 도움이 되는 것이 "왜"라는 추론이 아니라 **방에 무엇이 있는지에 대한
-서술**일 가능성을 시사한다. 이것은 논문의 해석과 다르다.
+- Left to stop on its own, every one of no-CoT's 200 answers is **a single sentence, 10.6 tokens on average** ("No, it's not mentioned in the image."), with no reasons at all.
+- Forcing 32 tokens makes 99.5 % of them two sentences or more.
+- What gets added is scene description ("The image only describes a hardwood floor, furniture, and various objects in the room. There is no mention of a bed.") or degenerate output ("v.set(0, 0, 0)", "(3, 177) (100, 185)").
 
-**fp16 대조**: 최소 32 두 설정의 답이 매니페스트에 저장된 bfloat16 표본과 같은 문체·같은 퇴행
-양상을 보인다("No, it's not mentioned in the image. Would a tv_monitor be found in..."). 정밀도가
-답의 성격을 바꾸지 않았다.
+**But what is forced onto no-CoT is scene description, not causal reasoning.**
 
-**판별 실험(④)의 근거가 섰다.** 최소 길이 없이 인코딩한 no-CoT는 생성 토큰이 약 11개로 지금의
-약 40개보다 훨씬 얇은 표현이 된다. 생성이 짧아 인코딩도 빨라진다 — 생성이 인코딩 시간의 대부분
-이므로 약 30 GPU시간, 저장은 프레임당 토큰 약 72 → 약 40개로 약 200 GB로 추정한다.
+- Reason words appear in 13.5 %, far below CoT's 67 %.
+- So C.7 (3)'s phrase that the minimum length "turns no-CoT into CoT" goes too far.
+- More precisely, **it attaches scene description to the answer and pulls the representation's content toward CoT.**
+- Read together with the equal success rates, this suggests that what helps the policy may be **a description of what is in the room**, not reasoning about "why". That differs from the paper's interpretation.
 
-**사양 문제 (위 ③의 재정정 참조)**: 32–48은 논문이 "our task-relevant prompt", 즉 CoT 프롬프트에 대해
-명시했다. no-CoT에 같은 길이를 썼는지는 적혀 있지 않다 — **no-CoT의 최소 길이는 논문 미명시**이고 사용자
-결정 사항이다.
+**fp16 comparison.** The answers of the two min-32 settings show the same style and the same degeneration as the bfloat16 samples stored in the manifest ("No, it's not mentioned in the image. Would a tv_monitor be found in..."). Precision did not change the character of the answers.
 
-## C.8 no-CoT 격차의 다른 원인 후보 (2026-09-14)
+**The basis for the discriminating experiment (4) is established.**
 
-최소 길이 가설이 원문과 어긋나 보류된 뒤(C.7 ③ 정정), 남은 사실은 이것이다.
+- no-CoT encoded without the minimum would have about 11 generated tokens, a much thinner representation than the current ~40.
+- Shorter generation also makes encoding faster. Generation takes most of the encoding time, so we estimate about 30 GPU-hours.
+- Storage drops from about 72 to about 40 tokens per frame, an estimated 200 GB.
+
+**The specification question (see the re-correction in (3) above).** The paper states 32–48 for "our task-relevant prompt", i.e. the CoT prompt. Whether the same length was used for no-CoT is not written. **no-CoT's minimum length is not stated in the paper**, and it is for the user to decide.
+
+## C.8 Other candidate causes of the no-CoT gap (2026-09-14)
+
+After the minimum-length hypothesis was put on hold for seeming to contradict the original (C.7 (3) correction), these are the facts that remain:
 
 ```
-레시피 적용 후 논문과의 차이   이미지 +2.0 %p (1.2σ)   CoT +5.5 %p (2.2σ)   no-CoT +18.8 %p (7.7σ)
-CoT − no-CoT                  우리 +0.8 %p            논문 +14.1 %p
+difference from paper after the recipe   image +2.0 %p (1.2σ)   CoT +5.5 %p (2.2σ)   no-CoT +18.8 %p (7.7σ)
+CoT − no-CoT                             ours +0.8 %p            paper +14.1 %p
 ```
 
-**물체별로 보면 no-CoT의 초과분은 한두 물체가 아니라 전반적이다** — 우리 − 논문, no-CoT:
-toilet +20, bed +27, sofa +10, chair +19, tv +16, plant +21 (plant는 21 에피소드). 같은 비교가
-CoT에서는 +7, +10, +5, +2, 0, +14다. 특정 장면·물체의 인공물이 아니라 **표현 수준의 체계적
-차이**를 가리킨다. 후보는 no-CoT에 **비대칭적으로** 작용해야 한다.
+**By object, no-CoT's excess is general, not confined to one or two objects.**
 
-### ① 샘플링 절단(top-k 50) — 가장 유력
+- Ours − paper for no-CoT: toilet +20, bed +27, sofa +10, chair +19, tv +16, plant +21 (plant has 21 episodes).
+- The same comparison for CoT: +7, +10, +5, +2, 0, +14.
+- This points not to an artefact of particular scenes or objects but to **a systematic difference at the representation level**.
 
-논문의 추출 예시(Listing 2·3)는 HF `model.generate(**inputs, output_hidden_states=True,
-return_dict_in_generate=True)`를 부르고, 생성 인자는 "Any other generation parameters (min / max
-tokens, temp, etc)"라고만 적는다. HF는 `do_sample=True`일 때 **기본값 `top_k=50`** 을 건다
-(`GenerationConfig()` 확인: top_k 50, top_p 1.0). Prismatic은 추론용 LLM을 `_from_config`로 만들어
-Llama-2의 generation_config를 읽지 않으므로 이 기본값이 그대로 남는다(`base_llm.py:131-132`).
-Prismatic 자체의 `generate`도 `super().generate(**kwargs)`로 같은 경로를 탄다.
+A candidate must act **asymmetrically** on no-CoT.
 
-**우리 `_sample`은 절단 없이 어휘 전체에서 뽑는다.** 논문은 top-k를 밝히지 않았지만, 논문이
-보인 코드 경로라면 top-k 50이 걸렸을 가능성이 높다.
+### (1) Sampling truncation (top-k 50) — the most likely
 
-**왜 no-CoT에 비대칭인가.** 모델이 끝내고 싶은 지점에서 32토큰을 강제하면 다음 토큰 분포가
-평평해진다. 그 꼬리에서 우리 샘플러는 새 내용(장면 묘사)이나 쓰레기("v.set(0, 0, 0)")를 집고,
-top-k 50은 꼬리를 잘라 **반복**("No, it's not mentioned in the image." 되풀이)으로 몰 가능성이
-높다. 반복은 장면 정보를 담지 않으므로 no-CoT 표현이 얇아진다. CoT는 할 말이 있어 덜 영향받는다.
+The paper's read-out examples (Listings 2 and 3) call HF's `model.generate(**inputs, output_hidden_states=True, return_dict_in_generate=True)`. For generation arguments they say only "Any other generation parameters (min / max tokens, temp, etc)".
 
-**방향 조건과 약점 (사용자 지적으로 명시).** 이 후보가 격차를 설명하려면 절단이 no-CoT 성공률을
-**낮춰야** 한다 — 논문(절단 추정)이 낮고 우리(절단 없음)가 높기 때문이다. 그런데 그 방향은 보장되지
-않는다. 반대 논리도 똑같이 그럴듯하다: 절단은 "v.set(0, 0, 0)" 같은 쓰레기를 없애 **더 깨끗한**
-묘사를 남길 수 있고, 그러면 no-CoT가 오히려 좋아지거나 그대로여야 한다. 또 강제 토큰 수의 비대칭도
-위 서술만큼 크지 않다 — 최소 0 대비 최소 32에서 늘어나는 토큰이 no-CoT 약 29개, CoT 약 24개로
-비슷하다. 비대칭은 개수가 아니라 **강제 구간에서 무엇을 쓰느냐**에서 나와야 한다. 논문 Table 4의
-CoT 예시("… It has a red pillow on it. It is a large sectional couch.")는 쓰레기도 반복도 없는 묘사로,
-논문 파이프라인이 강제 구간에서 깨끗한 묘사를 냈다는 쪽의 증거다(다만 CoT 프롬프트다).
+- When `do_sample=True`, HF applies **the default `top_k=50`** (checked with `GenerationConfig()`: top_k 50, top_p 1.0).
+- Prismatic builds its inference LLM with `_from_config`, so it never reads Llama-2's generation_config and this default stays in place (`base_llm.py:131-132`).
+- Prismatic's own `generate` takes the same path via `super().generate(**kwargs)`.
 
-**판별**: 탐침(`probe_answer_length.py`)에 top-k 50을 추가해, 최소 32의 두 조건에서 반복률·장면
-묘사율을 절단 유무로 비교한다. **no-CoT만 반복으로 무너지면 방향이 맞고, 절단 후에도 no-CoT가 장면을
-묘사하면 이 후보는 기각한다.** rtx2080 두 장, 약 1.5시간. no-CoT만 반복으로 무너지면 top-k 50으로
-재인코딩한다 — 이번엔 논문 코드 경로에 **더 가까워지는** 방향이다(사용자 합의 필요, 논문 미명시).
+**Our `_sample` draws from the whole vocabulary without truncation.** The paper does not state a top-k, but on the code path it shows, top-k 50 was probably in effect.
 
-### ② 논문의 PCA 기저 공유
+**Why it would be asymmetric for no-CoT.**
 
-부록 C.2 PR2L 2는 기저 적합을 조건 구분 없이 한 번의 절차로 서술한다. 논문이 CoT 출력으로 적합한
-기저를 no-CoT에 재사용했다면 no-CoT가 정보를 더 잃는다. **사전 확률은 낮다** — 우리 조건별 기저의
-설명분산이 CoT 95.98 %, no-CoT 96.12 %로 기하가 거의 같아, 교차 적용해도 손실이 작을 것이다.
-**판별**: 탐침 프레임의 원시 4096차원 은닉 상태에 CoT 기저를 적용해 보존 분산을 잰다. ①과 같은
-작업에 넣을 수 있다.
+- Forcing 32 tokens where the model wants to stop flattens the next-token distribution.
+- From that tail, our sampler picks new content (scene description) or garbage ("v.set(0, 0, 0)").
+- Top-k 50 would likely cut the tail and push the model into **repetition** ("No, it's not mentioned in the image." over and over).
+- Repetition carries no scene information, so the no-CoT representation thins out.
+- CoT has something to say and is less affected.
 
-### ③ 프롬프트 포장
+**The required direction, and a weakness (made explicit at the user's prompting).**
 
-우리는 Prismatic의 "In: …\nOut: " 형식으로 감싼다. 논문 Listing 3는 InstructBLIP **예시**에 날
-문자열을 넘긴다. Habitat 코드도 날 문자열이었다면 pure Llama는 답하는 대신 질문을 이어 쓸 수
-있고, "Why or why not?"이 없는 no-CoT가 더 크게 무너질 수 있다. **근거가 약하다** — 그 코드는 다른
-모델의 예시다. **판별**: ① 탐침에 포장 없는 설정을 추가한다.
+- For this candidate to explain the gap, truncation must **lower** no-CoT's success: the paper (presumably truncated) is low and we (not truncated) are high.
+- That direction is not guaranteed. The opposite argument is just as plausible: truncation could remove garbage like "v.set(0, 0, 0)" and leave **cleaner** description, in which case no-CoT should improve or stay the same.
+- The asymmetry in forced tokens is also smaller than described above. Going from min 0 to min 32 adds about 29 tokens for no-CoT and about 24 for CoT, which are similar.
+- The asymmetry would have to come not from the count but from **what is written in the forced stretch**.
+- The paper's Table 4 CoT example ("… It has a red pillow on it. It is a large sectional couch.") is description with neither garbage nor repetition. That is evidence the paper's pipeline produced clean description in the forced stretch, although for the CoT prompt.
 
-### ④ 시드 분산 — 우리 쪽 잡음 바닥이 없다
+**Discriminating test.**
 
-PR2L 조건의 시드 대조가 없다(이미지 인코더만 0.4 %p). 논문 수치의 분산은 알 수 없지만, CoT −
-no-CoT = +0.8 %p를 해석하려면 우리 쪽 잡음부터 알아야 한다. 18.8 %p를 시드로 설명할 가능성은
-낮다. **판별**: no-CoT 시드 1 학습. compute02에 스테이징(661 GB)이 남아 있어 복사 없이 2080에서
-약 13시간, 평가 3090에서 약 6시간.
+- Add top-k 50 to the probe (`probe_answer_length.py`) and compare repetition and scene-description rates, with and without truncation, in both min-32 conditions.
+- **If only no-CoT collapses into repetition, the direction is right. If no-CoT still describes the scene after truncation, the candidate is rejected.**
+- Two rtx2080 cards, about 1.5 hours.
+- If only no-CoT collapses into repetition, re-encode with top-k 50. This time that moves **closer** to the paper's code path (needs the user's agreement; not stated in the paper).
 
-### ⑤ 모든 조건에 공통인 오프셋 — no-CoT 특이 원인은 아니다
+### (2) The paper sharing one PCA basis
 
-세 조건 모두 논문보다 약간 높다(+2.0, +5.5). 500 에피소드 부분집합, 체크포인트 선택 같은 공통
-원인이 있다면 no-CoT 초과분 중 수 %p를 설명할 뿐이다. 부분집합의 대표성은 이미지 인코더에서
-500 대 2000이 1.0 %p로 확인됐다. 우선순위 낮음.
+Appendix C.2 PR2L 2 describes the basis fit as one procedure, without distinguishing conditions.
 
-### 해석에 걸린 미해결 교란 — CoT 레시피 효과
+- If the paper reused a basis fitted on CoT outputs for no-CoT, no-CoT would lose more information.
+- **The prior probability is low.** Our per-condition bases explain 95.98 % (CoT) and 96.12 % (no-CoT); the geometry is almost the same, so cross-application should lose little.
 
-C.7 ①의 "레시피는 조건에 무관하게 약 12 %p를 깎는다"는 CoT 쪽 수치가 **BOS 수정 전(60.2 %)과
-수정 후 + 레시피(47.4 %)** 의 차이다. 레시피 없는 `cot_fixed` 대조군을 자원 문제로 뺐기 때문에
-BOS 수정의 몫이 섞여 있다. epoch 7 체크포인트가 남아 있어 약 10시간에 복원할 수 있다.
+**Discriminating test**: apply the CoT basis to the raw 4096-dimensional hidden states of the probe frames and measure the variance kept. It can go into the same job as (1).
 
-### C.8 탐침 결과 (2026-09-14, 작업 16117, `probe_decoding.py`)
+### (3) Prompt wrapping
 
-같은 200프레임 · 같은 프레임 시드 · 최소 32 / 최대 48 / temperature 0.4. `*_full` 두 설정은 앞선
-탐침(16076)의 최소 32 답과 **200개 전부 글자까지 같아** 하네스가 재현됨을 확인했다.
+We wrap the prompt in Prismatic's "In: …\nOut: " format. The paper's Listing 3 passes a bare string, in an **example** for InstructBLIP.
 
-| 설정 | 토큰 | 4-gram 반복 | 반복 문장 | 쓰레기 | 이유 어휘 | 첫 문장 뒤 장면 명사 |
+- If the Habitat code also used a bare string, the pure Llama might continue the question instead of answering it.
+- no-CoT, which lacks "Why or why not?", could collapse more.
+- **The evidence is weak**: that code is an example for a different model.
+
+**Discriminating test**: add an unwrapped setting to the probe in (1).
+
+### (4) Seed variance — we have no noise floor on our side
+
+There is no seed comparison for the PR2L conditions (only the image encoder's 0.4 %p).
+
+- The variance of the paper's numbers is unknown, but interpreting CoT − no-CoT = +0.8 %p requires knowing our own noise first.
+- Explaining 18.8 %p by seed is unlikely.
+
+**Discriminating test**: train no-CoT with seed 1. The staging (661 GB) is still on compute02, so with no copying it takes about 13 hours on a 2080, plus about 6 hours of evaluation on a 3090.
+
+### (5) An offset common to all conditions — not a no-CoT-specific cause
+
+All three conditions sit slightly above the paper (+2.0, +5.5).
+
+- A common cause, such as the 500-episode subset or checkpoint selection, would explain only a few %p of no-CoT's excess.
+- The subset's representativeness was confirmed on the image encoder: 500 vs 2,000 differ by 1.0 %p.
+
+Low priority.
+
+### An unresolved confound in the interpretation — CoT's recipe effect
+
+C.7 (1)'s "the recipe removes about 12 %p regardless of condition" is, on the CoT side, the difference between **before the BOS fix (60.2 %) and after the fix plus the recipe (47.4 %)**.
+
+- A `cot_fixed` control without the recipe was dropped for lack of resources, so the BOS fix's share is mixed in.
+- The epoch-7 checkpoint still exists, so it can be recovered in about 10 hours.
+
+### C.8 probe results (2026-09-14, job 16117, `probe_decoding.py`)
+
+Same 200 frames · same per-frame seeds · min 32 / max 48 / temperature 0.4. The two `*_full` settings are **identical, to the letter, on all 200 answers** to the min-32 answers of the earlier probe (16076), confirming that the harness reproduces.
+
+| Setting | tokens | 4-gram repetition | repeated sentence | garbage | reason words | scene nouns after the first sentence |
 |---|---|---|---|---|---|---|
-| no-CoT, 절단 없음 | 39.6 | 2.8 % | 3.0 % | 25.0 % | 11.5 % | 2.35 |
+| no-CoT, no truncation | 39.6 | 2.8 % | 3.0 % | 25.0 % | 11.5 % | 2.35 |
 | no-CoT, top-k 50 | 39.4 | 2.8 % | 3.0 % | 25.5 % | 12.0 % | 2.34 |
-| CoT, 절단 없음 | 43.4 | 0.4 % | 0.5 % | 17.0 % | 65.0 % | 2.55 |
+| CoT, no truncation | 43.4 | 0.4 % | 0.5 % | 17.0 % | 65.0 % | 2.55 |
 | CoT, top-k 50 | 43.4 | 0.4 % | 0.5 % | 16.5 % | 65.5 % | 2.53 |
-| no-CoT, 포장 없음 | 43.5 | **27.3 %** | **40.5 %** | 16.5 % | 1.0 % | **1.44** |
-| CoT, 포장 없음 | 41.3 | 13.3 % | 23.5 % | 19.0 % | 67.0 % | **1.46** |
+| no-CoT, unwrapped | 43.5 | **27.3 %** | **40.5 %** | 16.5 % | 1.0 % | **1.44** |
+| CoT, unwrapped | 41.3 | 13.3 % | 23.5 % | 19.0 % | 67.0 % | **1.46** |
 
-**① top-k 50 — 기각.** 절단 유무로 답이 **글자까지 같은 비율이 두 조건 모두 95.5 %** 이고, 모든
-지표가 오차 안에서 같다. no-CoT의 쓰레기 답 50개는 절단 후에도 **50개 전부** 쓰레기다. 즉
-"v.set(0, 0, 0)" 같은 출력은 꼬리 샘플링의 탈선이 아니라 **상위 50개 안에 드는, 모델 스스로의
-고확률 출력**이다. 앞서 쓰레기를 꼬리 탈선으로 설명한 것은 틀렸다. temperature 0.4가 이미 꼬리를
-눌러 두어 top-k가 할 일이 거의 없다.
+**(1) top-k 50 — rejected.**
 
-**② PCA 기저 공유 — 중간 정도의 근거.** 같은 토큰을 두 기저에 투영한 보존 분산:
+- With and without truncation, **95.5 % of answers are identical to the letter in both conditions**, and every measure agrees within error.
+- no-CoT's 50 garbage answers are **all 50** still garbage after truncation.
+- So output like "v.set(0, 0, 0)" is not tail sampling going off the rails. It is **the model's own high-probability output, within the top 50**.
+- The earlier explanation of garbage as tail derailment was wrong. Temperature 0.4 already suppresses the tail, leaving top-k almost nothing to do.
+
+**(2) Sharing the PCA basis — moderate evidence.** Variance kept when the same tokens are projected onto the two bases:
 
 ```
-토큰     층    자기 기저   상대 기저   손실
-no-CoT   −2    97.03 %     95.18 %    −1.9 %p
-no-CoT   −1    90.11 %     83.74 %    −6.4 %p   잔차 9.9 % → 16.3 %
-CoT      −2    96.83 %     94.50 %    −2.3 %p
-CoT      −1    90.71 %     84.20 %    −6.5 %p
+tokens   layer   own basis   other basis   loss
+no-CoT   −2      97.03 %     95.18 %      −1.9 %p
+no-CoT   −1      90.11 %     83.74 %      −6.4 %p   residual 9.9 % → 16.3 %
+CoT      −2      96.83 %     94.50 %      −2.3 %p
+CoT      −1      90.71 %     84.20 %      −6.5 %p
 ```
 
-자기 기저 수치가 bfloat16 적합 로그(97.19 / 90.81)와 가까워 float16이 비교를 흐리지 않았다. 손실은
-**마지막 층에 몰려** 잔차가 1.65배가 된다. 논문이 CoT로 적합한 기저 하나를 두 조건에 썼다면 이
-손실이 no-CoT에만 떨어진다. 이것만으로 18.8 %p가 설명될지는 알 수 없다.
-**판별(재인코딩 불필요)**: 저장된 no-CoT 토큰을 자기 기저로 복원한 뒤 CoT 기저로 다시 투영하는
-아핀 사상(층마다 1024 → 1024)을 학습과 평가 입력에 똑같이 걸어 no-CoT를 재학습·재평가한다. 자기
-부분공간 밖의 잔차는 이미 없으므로 실제 교차 투영의 근사지만, 부분공간 불일치의 효과는 그대로 잰다.
+- The own-basis numbers are close to the bfloat16 fit logs (97.19 / 90.81), so float16 did not blur the comparison.
+- The loss **concentrates in the last layer**, where the residual grows 1.65×.
+- If the paper used one basis fitted on CoT for both conditions, this loss falls on no-CoT alone. Whether that alone explains 18.8 %p is unknown.
 
-**③ 프롬프트 포장 — 방향은 맞고, 논문이 그렇게 했다는 근거는 약하다.** 포장을 벗기면 두 조건 모두
-장면 명사가 1.4개대로 줄지만, 무너지는 모양이 다르다. no-CoT는 반복 문장이 40.5 %("a bed would be
-out of place." 세 번), 이유 어휘가 1 %로 사라지고 "[0.36, 0.54, 0.48, 0.74] executive order 13982"
-같은 출력이 나온다. CoT는 반복이 절반 수준이고 이유 어휘 67 %를 유지한다. 즉 포장이 없으면 **두
-조건의 표현 내용 차이가 커져** 논문의 CoT ≫ no-CoT 패턴과 방향이 맞는다. 다만 논문 코드가 포장
-없이 불렀다는 근거는 InstructBLIP 예시(Listing 3)뿐이다. 판별하려면 두 조건을 모두 재인코딩해야
-해서(각 수십 GPU시간) 비용이 크다.
+**Discriminating test (no re-encoding needed).**
 
-**2026-09-14 정정 — 위 표의 "쓰레기" 열.** 판정식에 밑줄(`_`)이 들어 있어 목표 이름 `tv_monitor`를
-언급한 답이 모두 쓰레기로 잡혔다. 목표 이름을 지우고 다시 세면 no-CoT 절단 없음 14.0 % / top-k 50
-14.5 %, CoT 두 설정 0.0 %, 포장 없음 두 조건 6.0 %다. ① 기각은 그대로다 — 보정한 no-CoT 쓰레기 답
-28개가 top-k 50에서도 28개 전부 남는다.
+- Take the stored no-CoT tokens, reconstruct them with their own basis, and project them again onto the CoT basis. This is an affine map, 1024 → 1024 per layer.
+- Apply the same map to both training and evaluation inputs, then retrain and re-evaluate no-CoT.
+- The residual outside the own subspace is already gone, so this approximates a true cross-projection. But it measures the effect of the subspace mismatch as it is.
 
-## C.9 답변 형식 — 논문 예시와 우리 인코딩 비교 (2026-09-14)
+**(3) Prompt wrapping — the direction is right; the evidence that the paper did this is weak.**
 
-**비교 자료.** 논문은 Table 4에 CoT 답 6개, Figure 1에 1개(축약으로 보임)를 싣는다. **no-CoT 답은 하나도
-싣지 않는다.** 우리 쪽은 탐침이 아니라 실제 인코딩(bfloat16)이 매니페스트에 남긴 `sample_answers` —
-궤적마다 첫 세 프레임, 조건별 23,472개다. 집계는 `compare_answers.py`, 토큰은 Llama-2 토크나이저로 셌다.
+Unwrapping cuts scene nouns to about 1.4 in both conditions, but the collapse looks different.
 
-| | 논문 Table 4 (6) | 우리 CoT (23,472) | 우리 no-CoT (23,472) |
+- no-CoT: repeated sentences rise to 40.5 % ("a bed would be out of place." three times), reason words vanish to 1 %, and output like "[0.36, 0.54, 0.48, 0.74] executive order 13982" appears.
+- CoT: about half as much repetition, and reason words stay at 67 %.
+
+So without wrapping, **the difference in representational content between the two conditions grows**, which matches the direction of the paper's CoT ≫ no-CoT pattern.
+
+But the only evidence that the paper's code called the model unwrapped is the InstructBLIP example (Listing 3). Testing it means re-encoding both conditions (tens of GPU-hours each), which is costly.
+
+**Correction, 2026-09-14 — the "garbage" column in the table above.**
+
+- The classifier pattern contained an underscore (`_`), so every answer mentioning the goal name `tv_monitor` was counted as garbage.
+- With the goal name removed, the recount is: no-CoT without truncation 14.0 % / top-k 50 14.5 %, both CoT settings 0.0 %, both unwrapped conditions 6.0 %.
+- (1)'s rejection stands: all 28 corrected no-CoT garbage answers remain garbage under top-k 50.
+
+## C.9 Answer format — the paper's examples vs our encoding (2026-09-14)
+
+**Material compared.**
+
+- The paper prints 6 CoT answers in Table 4 and 1 in Figure 1 (apparently abridged). **It prints no no-CoT answers at all.**
+- On our side we use not the probe but the `sample_answers` the actual encoding (bfloat16) left in the manifest: the first three frames of each trajectory, 23,472 per condition.
+- Aggregated with `compare_answers.py`; tokens counted with the Llama-2 tokenizer.
+
+| | paper Table 4 (6) | our CoT (23,472) | our no-CoT (23,472) |
 |---|---|---|---|
-| 토큰 평균 · 범위 | 43.7 · 33–49 | 42.6 · 32–48 | 40.0 · 19–48 |
-| 문장 수 | 2.33 | 2.56 | 3.14 |
-| 예/아니오로 시작 | 100 % | 99.8 % | 95.6 % |
-| 방 종류 언급 | 100 % | 68.6 % | 36.1 % |
-| 이유 어휘 | 83 % | 80.8 % | 25.0 % |
-| "설명·목록·언급" 어휘 | 17 % | 15.0 % | **80.8 %** |
+| mean tokens · range | 43.7 · 33–49 | 42.6 · 32–48 | 40.0 · 19–48 |
+| sentences | 2.33 | 2.56 | 3.14 |
+| starts yes/no | 100 % | 99.8 % | 95.6 % |
+| names a room | 100 % | 68.6 % | 36.1 % |
+| reason words | 83 % | 80.8 % | 25.0 % |
+| "describe/list/mention" words | 17 % | 15.0 % | **80.8 %** |
 | "not mentioned in the image" | 0 % | 2.4 % | **77.6 %** |
-| 문장 도중 끊김 | 17 % | 42.2 % | 31.7 % |
-| 쓰레기(좌표 등) · 문장 반복 | 0 % · 0 % | 0.1 % · 0.3 % | 9.2 % · 8.2 % |
+| cut mid-sentence | 17 % | 42.2 % | 31.7 % |
+| garbage (coordinates etc.) · repeated sentence | 0 % · 0 % | 0.1 % · 0.3 % | 9.2 % · 8.2 % |
 
-**CoT는 논문과 형식이 거의 같다.** 길이(43.7 대 42.6토큰, 범위도 32–48에 맞음), 문장 수, 예/아니오
-시작, 이유 어휘(83 대 81 %), 설명형 어휘(17 대 15 %)가 모두 가깝다. 논문 예시 하나가 "rather than
-sleeping"에서 끊겨 있어 **최대 48토큰 상한이 논문 파이프라인에도 걸렸음**을 보여 준다. 방 종류 언급
-(100 대 69 %)과 끊김(17 대 42 %)의 차이는 표본 6개짜리 선별 예시와의 비교라 해석하지 않는다. 우리
-CoT에서 가장 흔한 첫 문장은 "No, there is no <T> in the image."(11.2 %)로, 논문 예시가 모두 방 종류를
-근거로 드는 것보다 탐지형이다.
+**CoT has almost the same format as the paper.**
 
-**no-CoT는 틀에 박혀 있다.** 74.1 %가 글자까지 같은 "No, it's not mentioned in the image."로 시작하고,
-이어서 "The objects listed are mostly related to lighting and walls. A chair is not mentioned. So, the
-instruction is misleading." 같은 말이 붙는다. 존재하지 않는 "목록"과 "설명"을 참조하고, 질문을
-"오도하는 지시"로 규정하며, "(154, 147, 1005, 105)" 같은 영역 좌표를 낸다. CoT에서는 이 틀이 2.4 %뿐이다.
+- Length (43.7 vs 42.6 tokens; the range also fits 32–48), sentence count, starting with yes/no, reason words (83 vs 81 %) and descriptive words (17 vs 15 %) are all close.
+- One paper example is cut off at "rather than sleeping", showing that **the 48-token cap also applied in the paper's pipeline**.
+- We do not interpret the differences in naming a room (100 vs 69 %) and in cut-offs (17 vs 42 %): the comparison is against 6 hand-picked examples.
+- Our CoT's most common first sentence is "No, there is no <T> in the image." (11.2 %). That is more detection-like than the paper's examples, which all justify their answer by the room type.
 
-### 새 후보 ⑥ — 체크포인트: 같은 이름 조건에 맞는 모델이 둘이다
+**no-CoT is stuck in a template.**
 
-설치된 Prismatic 레지스트리(`prismatic/models/registry.py`)에 224px DINOSigLIP 7B가 두 개 있다.
+- 74.1 % start with the identical sentence "No, it's not mentioned in the image."
+- It is followed by things like "The objects listed are mostly related to lighting and walls. A chair is not mentioned. So, the instruction is misleading."
+- It refers to a "list" and a "description" that do not exist, labels the question a "misleading instruction", and outputs region coordinates like "(154, 147, 1005, 105)".
+- In CoT this template appears only 2.4 % of the time.
 
-| 체크포인트 | 학습 데이터 | epoch |
+### New candidate (6) — the checkpoint: two models fit the same description
+
+The installed Prismatic registry (`prismatic/models/registry.py`) has two 224px DINOSigLIP 7B models.
+
+| Checkpoint | Training data | epochs |
 |---|---|---|
-| `prism-dinosiglip-224px+7b` (**우리**) | LLaVA v1.5 Instruct + LVIS-Instruct-4V + **LRV-Instruct** | 2 |
-| `prism-dinosiglip-224px-controlled+7b` | LLaVA v1.5 Instruct만 | 1 |
+| `prism-dinosiglip-224px+7b` (**ours**) | LLaVA v1.5 Instruct + LVIS-Instruct-4V + **LRV-Instruct** | 2 |
+| `prism-dinosiglip-224px-controlled+7b` | LLaVA v1.5 Instruct only | 1 |
 
-논문 부록 C.2의 "Dino+SigLIP as a vision backbone and Llama2-7B-pure as the language backbone. We use
-the 224px version"은 **둘 다에 맞는다.** 우리 사양표(§2.5)는 이것을 "논문"으로 분류했는데 틀렸다 —
-실제로는 미명시 사항에서 우리가 고른 것이다(위 표에서 정정).
+The paper's Appendix C.2, "Dino+SigLIP as a vision backbone and Llama2-7B-pure as the language backbone. We use the 224px version", **fits both**. Our specification table (§2.5) classified this as "paper", which was wrong. It is actually an unstated item where we made the choice (corrected in that table).
 
-LRV-Instruct의 원 논문 제목은 "Mitigating hallucination in large multi-modal models via robust
-instruction tuning"(Prismatic 논문 참고문헌 Liu et al., 2023a)이다. 우리 no-CoT의 "the instruction is
-misleading", "not mentioned in the image"는 **존재하지 않는 대상을 묻는 지시에 거절하도록 가르치는
-환각 억제 데이터**의 응답 형식과 맞아떨어진다. 다만 LRV 데이터 원문으로 직접 대조하지는 않았으므로
-**추론**이다. "Would a X be found here?"는 X가 대개 화면에 없는 질문이라, 이 틀을 강하게 부른다.
-"Why or why not?"이 붙으면 설명 요청으로 읽혀 틀이 거의 사라진다.
+The original paper behind LRV-Instruct is titled "Mitigating hallucination in large multi-modal models via robust instruction tuning" (Liu et al., 2023a, in the Prismatic paper's references).
 
-**비대칭은 뚜렷하지만 방향은 모른다.** 이 틀은 no-CoT에만 몰려 있다(77.6 % 대 2.4 %). controlled
-체크포인트라면 no-CoT 답이 달라질 것이지만, 그것이 성공률을 올릴지 내릴지는 형식만으로 말할 수 없다
-— 우리 no-CoT는 틀에 박혔는데도 CoT와 같은 성공률을 냈다. 논문 예시는 CoT뿐이라 체크포인트를 가르는
-증거가 되지 못한다(예시 4의 "the room is described as a bedroom"은 설명형 버릇이 논문 모델에도 있음을
-보이지만 두 체크포인트 중 어느 쪽인지는 알 수 없다).
+- Our no-CoT's "the instruction is misleading" and "not mentioned in the image" match the response format of **hallucination-suppression data that teaches the model to refuse instructions asking about objects that are not there**.
+- We did not check this directly against the LRV data, so it is **an inference**.
+- "Would a X be found here?" asks about an X that is usually not on screen, so it strongly invokes this template.
+- With "Why or why not?" added, the question reads as a request for explanation, and the template nearly disappears.
 
-**판별.** 싼 쪽은 controlled 체크포인트(약 14 GB)를 받아 탐침 하네스로 같은 200프레임의 no-CoT·CoT
-답 형식을 보는 것(rtx2080 두 장, 약 2시간). 성공률까지 보려면 두 조건 재인코딩·학습·평가가 필요하다.
+**The asymmetry is clear, but its direction is unknown.**
 
-### 부수 발견 — 목표 이름
+- The template is concentrated in no-CoT (77.6 % vs 2.4 %).
+- With the controlled checkpoint no-CoT's answers would differ, but whether that raises or lowers success cannot be said from format alone. Our no-CoT is stuck in a template and still matched CoT's success.
+- The paper's examples are all CoT, so they cannot decide between the checkpoints. Example 4's "the room is described as a bedroom" shows the descriptive habit exists in the paper's model too, but not which checkpoint it is.
 
-프롬프트에 Habitat 범주 문자열이 그대로 들어가 "Would a tv_monitor be found here?"가 된다. tv_monitor
-답의 약 절반(CoT 47 %, no-CoT 53 %)이 밑줄 붙은 `tv_monitor`를 그대로 되풀이한다. 논문 본문은 목표를
-"television"으로 부르지만 프롬프트에 어떤 문자열을 넣었는지는 적지 않았다. 두 조건에 똑같이 걸리고
-평가 에피소드의 14 %에만 해당해 no-CoT 격차의 원인은 아니지만, 사양표에 미명시 선택으로 올려야 한다.
+**Discriminating test.**
 
-### C.9 탐침 결과 — controlled 체크포인트 (2026-09-14, 작업 16277, `compare_probe_models.py`)
+- The cheap one: download the controlled checkpoint (about 14 GB) and look at the no-CoT and CoT answer formats on the same 200 frames with the probe harness (two rtx2080 cards, about 2 hours).
+- Seeing success rates as well would need re-encoding, training and evaluating both conditions.
 
-`prism-dinosiglip-224px-controlled+7b`(config `dataset_id: llava-v15`, finetune 1 epoch)를 받아 앞선
-탐침(16076)과 같은 200프레임 · 같은 시드 · 같은 float16 하네스로 물었다. 두 체크포인트는 파일 크기가
-바이트까지 같지만(같은 구조) 가중치 중간 64 MB의 md5가 다르다.
+### A side finding — the goal name
 
-**거절 틀은 우리 체크포인트의 성질이다.** no-CoT, 최소 32(인코딩 조건):
+The Habitat category string goes into the prompt as is, giving "Would a tv_monitor be found here?".
 
-| | 우리 (prism) | controlled |
+- About half of the tv_monitor answers (CoT 47 %, no-CoT 53 %) repeat the underscored `tv_monitor` verbatim.
+- The paper's text calls the goal "television", but does not say what string went into the prompt.
+- It applies equally to both conditions and to only 14 % of evaluation episodes, so it is not the cause of the no-CoT gap. But it belongs in the specification table as an unstated choice.
+
+### C.9 probe results — the controlled checkpoint (2026-09-14, job 16277, `compare_probe_models.py`)
+
+We downloaded `prism-dinosiglip-224px-controlled+7b` (config `dataset_id: llava-v15`, finetuned for 1 epoch). It was asked about the same 200 frames, with the same seeds and the same float16 harness, as the earlier probe (16076).
+
+- The two checkpoints have byte-identical file sizes (same architecture).
+- But the md5 of a 64 MB slice from the middle of the weights differs.
+
+**The refusal template is a property of our checkpoint.** no-CoT, min 32 (the encoding condition):
+
+| | ours (prism) | controlled |
 |---|---|---|
 | "not mentioned in the image" | 59.0 % | **0.0 %** |
 | "instruction / misleading" | 16.0 % | **0.0 %** |
-| 설명·목록·언급 어휘 | 62.5 % | 5.5 % |
-| 좌표 등 쓰레기 | 14.0 % | 0.0 % |
-| 방 종류 언급 | 36.0 % | 64.0 % |
-| 가장 흔한 첫 문장 | "No, it's not mentioned in the image." 56 % | "No, a <T> would not be found in this room." 14 % |
+| describe/list/mention words | 62.5 % | 5.5 % |
+| garbage such as coordinates | 14.0 % | 0.0 % |
+| names a room | 36.0 % | 64.0 % |
+| most common first sentence | "No, it's not mentioned in the image." 56 % | "No, a <T> would not be found in this room." 14 % |
 
-controlled는 LRV·LVIS가 빠진 만큼 거절 틀이 완전히 사라지고, 질문을 "이 방에 있을 법한가"로 읽어
-방을 근거로 답한다. 또 **말이 길다** — 최소 길이 없이도 no-CoT 평균 34.7토큰(48 도달 40.5 %), CoT는
-200개 전부 48토큰에 닿아 최소 0과 최소 32의 답이 100 % 같다.
+Without LRV and LVIS, the controlled checkpoint loses the refusal template entirely.
 
-**그런데 논문 예시는 controlled가 아니라 우리 체크포인트처럼 생겼다.** 논문 Table 4의 CoT 답 6개와
-두 체크포인트의 CoT(최소 32)를 같은 지표로 대조했다. 논문 예시의 토큰 수는 49, 49, 48, 47, 36, 33이다
-(PDF에서 옮긴 문장이라 ±1 오차가 있다).
+- It reads the question as "is this likely in this room?" and justifies its answer by the room.
+- It is also **verbose**. Even without a minimum, no-CoT averages 34.7 tokens (40.5 % reach 48).
+- For CoT, all 200 answers reach 48 tokens, so the min-0 and min-32 answers are 100 % identical.
 
-| 지표 | 논문 Table 4 (6) | 우리 (prism) | controlled |
+**Yet the paper's examples look like our checkpoint, not the controlled one.** We compared the paper's 6 Table 4 CoT answers with both checkpoints' CoT (min 32) on the same measures. The paper's examples have 49, 49, 48, 47, 36 and 33 tokens (transcribed from the PDF, so ±1).
+
+| Measure | paper Table 4 (6) | ours (prism) | controlled |
 |---|---|---|---|
-| 예/아니오로 시작 | 100 % | 99.5 % | 61.5 % |
-| 48토큰 전에 스스로 멈춤 | 약 50 % (47·36·33) | 52.5 % | **0 %** |
-| 문장 도중 끊김 | 17 % | 44 % | 96.5 % |
-| 짧은 "It is / It has" 문장 | 33 % | 24.5 % | 1.5 % |
+| starts yes/no | 100 % | 99.5 % | 61.5 % |
+| stops by itself before 48 tokens | about 50 % (47·36·33) | 52.5 % | **0 %** |
+| cut mid-sentence | 17 % | 44 % | 96.5 % |
+| short "It is / It has" sentences | 33 % | 24.5 % | 1.5 % |
 | "described" | 17 % | 6.5 % | 3.0 % |
-| "Yes/No, a X would/is (not) found" 틀 | 83 % | 38.5 % | 58.5 % |
+| "Yes/No, a X would/is (not) found" template | 83 % | 38.5 % | 58.5 % |
 
-여섯 지표 중 다섯이 우리 체크포인트 쪽이다. 결정적인 것은 길이다 — controlled는 CoT 답 200개가 **전부**
-48토큰 상한에 닿는데, 논문 예시에는 36토큰과 33토큰짜리가 있다. 선별된 예시라 해도 한 번도 48 전에
-멈추지 않는 모델에서 그런 답을 고르기는 어렵다. 논문 예시 6("Yes, there is a black leather sofa in the
-living room. It has a red pillow on it. It is a large sectional couch.")의 짧은 탐지형 문장은 우리 모델의
-"Yes, there is a chair in the corner. It is gray and red."와 문체가 같다.
+Five of the six measures side with our checkpoint.
 
-**판정: 후보 ⑥ 약화.** 논문은 우리와 같은 `prism-dinosiglip-224px+7b`를 썼을 가능성이 높다. 그렇다면
-no-CoT의 거절 틀은 논문 쪽에도 똑같이 있었을 것이므로 격차를 설명하지 못한다. 한계: 논문 예시 6개,
-다른 프레임, PDF 전사, 그리고 생성 설정이 달랐을 가능성(controlled라도 최대 길이를 다르게 뒀다면 짧은
-답이 나올 수 있다 — 다만 논문은 32–48을 명시했다).
+- Length is decisive. All 200 of the controlled checkpoint's CoT answers hit the 48-token cap, but the paper's examples include answers of 36 and 33 tokens.
+- Even for hand-picked examples, it would be hard to pick such answers from a model that never stops before 48.
+- The short detection-style sentences of the paper's example 6 ("Yes, there is a black leather sofa in the living room. It has a red pillow on it. It is a large sectional couch.") have the same style as our model's "Yes, there is a chair in the corner. It is gray and red."
 
-## C.10 no-CoT 최소 길이 0 — 판별 실험 (2026-09-15 제출)
+**Verdict: candidate (6) weakened.** The paper most likely used the same `prism-dinosiglip-224px+7b` as we do. Then the no-CoT refusal template would have been present on the paper's side too, so it cannot explain the gap.
 
-**근거.** 부록 C.2 PR2L 4의 "32 − 48 new tokens"는 "our task-relevant prompt", 즉 CoT 프롬프트에 대한
-설정이고 no-CoT의 생성 길이는 논문에 없다(C.7 ③ 재정정). CoT의 최소 32는 설정이었다는 증거가 강하다 —
-같은 체크포인트로 최소 없이 생성하면 CoT 답의 88.5 %가 32토큰 미만(중앙 16)인데 논문 예시 6개는 모두
-33–49토큰이고 하나가 48에서 끊긴다(무작위라면 0.115⁶ ≈ 2×10⁻⁶). no-CoT는 예시가 없어 같은 논리를 쓸 수
-없다. 최소 없는 no-CoT 답은 평균 10.6토큰 한 문장("No, it's not mentioned in the image.")이고, 최소 32는
-보이는 물건을 나열하는 설명을 덧붙여 CoT와 내용이 비슷해진다(첫 문장 뒤 장면 명사 2.35 대 2.55).
+Limitations:
 
-**구현.** 조건 `nocot_min0` 추가 — `vlm_features.NO_MINIMUM_CONDITIONS`와 `min_new_tokens_for()`로 인코딩
-(`encode.py` fit/encode)과 평가(`evaluate.py` 롤아웃)에 같은 최소 길이 0을 건다. 최대 48, temperature 0.4,
-프레임 시드, 포장, 체크포인트, BOS 수정, PCA 절차는 `nocot`과 같고 **기저는 새로 적합**한다(토큰 분포가
-달라진다). 기존 조건의 동작은 바뀌지 않는다(기본값 32).
+- the paper gives only 6 examples, on different frames, transcribed from a PDF;
+- the generation settings might have differed. Even the controlled checkpoint could give short answers with a different maximum length, though the paper states 32–48.
 
-| 단계 | 작업 | 자원 |
+## C.10 no-CoT with minimum length 0 — the discriminating experiment (submitted 2026-09-15)
+
+**Rationale.**
+
+- Appendix C.2 PR2L 4's "32 − 48 new tokens" is set for "our task-relevant prompt", i.e. the CoT prompt. The paper has no generation length for no-CoT (C.7 (3) re-correction).
+- There is strong evidence that CoT's minimum of 32 was a deliberate setting.
+  - Generating without a minimum on the same checkpoint, 88.5 % of CoT answers are under 32 tokens (median 16).
+  - All 6 of the paper's examples are 33–49 tokens, and one is cut at 48. By chance that would happen with probability 0.115⁶ ≈ 2×10⁻⁶.
+- For no-CoT there are no examples, so the same argument is not available.
+- no-CoT answers without a minimum are a single sentence of 10.6 tokens on average ("No, it's not mentioned in the image.").
+- A minimum of 32 adds a description listing visible things, making the content similar to CoT (scene nouns after the first sentence: 2.35 vs 2.55).
+
+**Implementation.**
+
+- A new condition, `nocot_min0`.
+- `vlm_features.NO_MINIMUM_CONDITIONS` and `min_new_tokens_for()` apply the same minimum of 0 to encoding (`encode.py` fit/encode) and to evaluation (`evaluate.py` rollouts).
+- Max 48, temperature 0.4, per-frame seeds, wrapping, checkpoint, BOS fix and PCA procedure are the same as `nocot`.
+- **The basis is fitted anew**, since the token distribution changes.
+- Existing conditions behave as before (default 32).
+
+| Step | Job | Resources |
 |---|---|---|
-| PCA 적합 | 16381 | 3090/4090 bf16 |
-| 인코딩 12샤드 | 16382 (`%4`) | 3090/4090 bf16 |
-| 스테이징+학습 | 16383, `stageB_nocotMin0C3` — 클리핑 0.2 · eps 1e-5 · fp32 · 요약 조각 256 | rtx2080 |
-| 평가 4샤드 | 16384 (`%2`), 500 에피소드 | 3090/4090 |
+| PCA fit | 16381 | 3090/4090 bf16 |
+| encoding, 12 shards | 16382 (`%4`) | 3090/4090 bf16 |
+| staging + training | 16383, `stageB_nocotMin0C3` — clipping 0.2 · eps 1e-5 · fp32 · summary chunk 256 | rtx2080 |
+| evaluation, 4 shards | 16384 (`%2`), 500 episodes | 3090/4090 |
 
-학습 설정은 비교 대상인 `stageB_nocotC3`(46.6 %)와 같다 — 그 실행도 2080 fp32 · 요약 조각 256이었다.
+The training settings are the same as the comparison run `stageB_nocotC3` (46.6 %), which also ran on a 2080 in fp32 with summary chunks of 256.
 
-**실행 전에 정한 판정.** 500 에피소드 표준오차 약 ±2.2 %p, 논문 2000 에피소드 ±1.0 %p.
+**Criteria fixed before running.** Standard error about ±2.2 %p at 500 episodes; the paper's 2,000 episodes give ±1.0 %p.
 
 ```
-x ≤ 37 %        최소 길이가 no-CoT 격차를 설명한다. 논문의 27.8 %는 최소 길이 없는 no-CoT로 재현된다
-                (27.8과의 차이를 σ로 함께 보고한다)
-x ≥ 40 %        최소 길이는 원인이 아니다 (46.6과 구분되지 않거나 약간 낮음)
-37 < x < 40     판단 보류 — 부분 기여. 시드 대조(④) 없이는 해석하지 않는다
+x ≤ 37 %        the minimum length explains the no-CoT gap; the paper's 27.8 % is reproduced by no-CoT without a minimum
+                (report the difference from 27.8 in σ as well)
+x ≥ 40 %        the minimum length is not the cause (indistinguishable from 46.6, or slightly lower)
+37 < x < 40     undecided — a partial contribution. Not interpreted without the seed comparison (4)
 ```
 
-### C.10 결과 — 최소 길이는 원인이 아니다 (2026-10-01)
+### C.10 result — the minimum length is not the cause (2026-10-01)
 
-**실제로 돈 작업.** 위 표의 16381–16384는 공유 HF 캐시 문제(샤드마다 SigLIP 3.5 GB를 다시 받다 멈춤)로
-취소하고 다시 제출했다. 인코딩 16809(샤드 1–11)·19600(샤드 0 재실행), 학습 16810(rtx2080, fp32, 요약 조각 256,
-epoch당 약 1,130초, 읽기 3–5초), 평가 16811(4샤드, 3090/4090). 인코딩 7,824 궤적 · 193 GB(최소 32의 356 GB 대비),
-PCA 적합 표본 645,792토큰(프레임당 약 41 = 시각 16 + 질문 13 + 생성 약 12), 설명 분산 98.81 %. 학습 최종
-epoch 40 손실 1.1029, 정확도 74.8 %.
+**The jobs that actually ran.**
 
-| 실행 | 성공률 | SPL | 자발적 정지 |
+- 16381–16384 in the table above were cancelled and resubmitted because of a shared HF cache problem: every shard re-downloaded the 3.5 GB SigLIP and stalled.
+- Encoding: 16809 (shards 1–11) and 19600 (shard 0 rerun).
+- Training: 16810 (rtx2080, fp32, summary chunk 256, about 1,130 s per epoch, 3–5 s of reading).
+- Evaluation: 16811 (4 shards, 3090/4090).
+
+Outputs:
+
+- the encoding is 7,824 trajectories and 193 GB (vs 356 GB for min 32);
+- the PCA fit sample was 645,792 tokens (about 41 per frame = 16 visual + 13 question + about 12 generated), explaining 98.81 % of the variance;
+- training's final epoch 40 had loss 1.1029 and accuracy 74.8 %.
+
+| Run | success | SPL | self-stop |
 |---|---|---|---|
-| `stageB_nocotMin0C3` (최소 0) | **46.0 %** | 0.254 | 55.2 % |
-| `stageB_nocotC3` (최소 32) | 46.6 % | 0.248 | 54.6 % |
-| 논문 no-CoT | 27.8 % | | |
+| `stageB_nocotMin0C3` (min 0) | **46.0 %** | 0.254 | 55.2 % |
+| `stageB_nocotC3` (min 32) | 46.6 % | 0.248 | 54.6 % |
+| paper no-CoT | 27.8 % | | |
 
 ```
-최소 0 − 최소 32     −0.6 %p   ±3.15p   0.2σ     ← 구분 불가
-최소 0 − 논문        +18.2 %p  ±2.44p   7.5σ
+min 0 − min 32     −0.6 %p   ±3.15p   0.2σ     ← indistinguishable
+min 0 − paper     +18.2 %p   ±2.44p   7.5σ
 ```
 
-**판정: x = 46.0 % ≥ 40 % → 최소 길이는 no-CoT 격차의 원인이 아니다.** 생성 답변이 평균 약 12토큰
-한 문장으로 줄어 표현이 크게 달라졌는데도(저장 용량 46 % 감소) 성공률은 움직이지 않았다. 거리별로도 같다.
+**Verdict: x = 46.0 % ≥ 40 % → the minimum length is not the cause of the no-CoT gap.** The generated answer shrank to a single sentence of about 12 tokens on average, and the representation changed a lot (46 % less storage), yet success did not move. The same holds by distance.
 
 ```
-거리     2-4 m          4-6 m          6+ m
-최소 0   69 % (111)     58 % (133)     30 % (256)
-최소 32  72 % (111)     59 % (133)     29 % (256)
+distance  2-4 m          4-6 m          6+ m
+min 0     69 % (111)     58 % (133)     30 % (256)
+min 32    72 % (111)     59 % (133)     29 % (256)
 ```
 
-**이것이 뜻하는 것.** 우리 정책의 성공률은 생성 답변의 길이와 내용에 거의 무감하다. CoT(47.4 %), no-CoT
-최소 32(46.6 %), 최소 0(46.0 %)이 1.4 %p 안에 모인다. 논문이 보고한 CoT 효과(+14.1 %p)는 답변 내용이 정책에
-영향을 준다는 뜻인데, 우리 재현에서는 그 경로 자체가 작동하지 않는 것으로 보인다. no-CoT 격차의 남은 후보는
-C.8의 ② PCA 기저, ③ 프롬프트 포장, ④ 시드 분산이다.
+**What this means.**
 
-## C.11 언어 절제 평가 — 정책은 언어 구간을 쓴다 (2026-10-02 완료, 2026-10-06 집계)
+- Our policy's success is nearly insensitive to the length and content of the generated answer: CoT (47.4 %), no-CoT min 32 (46.6 %) and min 0 (46.0 %) fall within 1.4 %p.
+- The CoT effect the paper reports (+14.1 %p) means the answer's content affects the policy. In our reproduction, that path itself does not seem to operate.
+- The remaining candidates for the no-CoT gap are C.8's (2) PCA basis, (3) prompt wrapping and (4) seed variance.
 
-**질문.** CoT 47.4 %, no-CoT 46.6 %, 최소 길이 0 no-CoT 46.0 %가 1.4 %p 안에 모인다. 생성 답변이 48토큰
-설명에서 12토큰 한 문장으로 바뀌어도 성공률이 같으므로, 정책이 시각 토큰 16개만 읽는다는 가설(H1)을 세웠다.
-시각 토큰은 질문보다 앞에 있어 인과 마스킹 때문에 세 조건에서 비트 단위로 같다.
+## C.11 Language-ablation evaluation — the policy uses the language span (finished 2026-10-02, aggregated 2026-10-06)
 
-**방법.** `stageB_cotFixC3`를 같은 500 에피소드로 다시 굴리되, 매 스텝 시각 토큰 16개는 실시간으로 만들고 그 뒤의
-질문·답변 구간(평균 62토큰)은 **같은 목표를 찾던 학습 프레임의 것**으로 바꿔 넣는다(`build_language_pool.py`,
-목표당 약 1,450프레임, `evaluate.py --ablate-language`). 기증 프레임은 에피소드·스텝 시드로 고정된다. 답변 생성은
-건너뛴다. 작업 20707, rtx2080 두 장에 float16 분할 적재(`--split-gpus`), 4샤드 순차, 샤드당 약 6.5시간.
+**Question.** CoT 47.4 %, no-CoT 46.6 % and no-CoT with minimum length 0 at 46.0 % fall within 1.4 %p.
 
-| | 성공률 | SPL | 자발적 정지 | 잘못된 정지 | 시간 초과 | 평균 스텝 |
+- The success rate stays the same even when the generated answer changes from a 48-token explanation to a 12-token sentence.
+- So we set up the hypothesis (H1) that the policy reads only the 16 visual tokens.
+- The visual tokens come before the question, so with causal masking they are bit-for-bit identical in all three conditions.
+
+**Method.** `stageB_cotFixC3` was rolled out again on the same 500 episodes.
+
+- At every step the 16 visual tokens are built live.
+- The question/answer span after them (62 tokens on average) is replaced with **that of a training frame that was looking for the same goal** (`build_language_pool.py`, about 1,450 frames per goal, `evaluate.py --ablate-language`).
+- The donor frame is fixed by an episode and step seed, and answer generation is skipped.
+- Job 20707: loaded in float16 split over two rtx2080 cards (`--split-gpus`), 4 shards in sequence, about 6.5 hours per shard.
+
+| | success | SPL | self-stop | wrong stops | timeouts | mean steps |
 |---|---|---|---|---|---|---|
-| 원래 (`stageB_cotFixC3`) | 47.4 % | 0.256 | 55.4 % | 40 | 223 | 291 |
-| **언어 절제** | **6.8 %** | 0.017 | 14.2 % | 37 | **429** | 463 |
-| 참고: 토큰 0 대조군 (V.6) | 3.4 % | 0.015 | 23.2 % | | | |
+| original (`stageB_cotFixC3`) | 47.4 % | 0.256 | 55.4 % | 40 | 223 | 291 |
+| **language ablated** | **6.8 %** | 0.017 | 14.2 % | 37 | **429** | 463 |
+| for reference: zero-token control (V.6) | 3.4 % | 0.015 | 23.2 % | | | |
 
 ```
-절제 − 원래    −40.6 %p   16.2σ      같은 에피소드 쌍: 둘 다 성공 21, 원래만 216, 절제만 13
+ablated − original    −40.6 %p   16.2σ      same-episode pairs: both succeed 21, only original 216, only ablated 13
 ```
 
-**판정: H1 기각 (단, 정밀도 교란 미해결).** 언어 구간을 남의 것으로 바꾸면 성공률이 토큰 0 바닥 근처로 무너진다.
-무너지는 방식은 **정지하지 못하는 것**이다 — 자발적 정지가 55 %에서 14 %로, 시간 초과가 223에서 429로 늘었고
-잘못된 정지는 40 대 37로 그대로다. 정책은 "목표가 여기 있다"는 판단을 언어 구간에서 읽고 정지하는 것으로 보인다.
-물체별로는 chair만 22.4 %로 남는다.
+**Verdict: H1 rejected (but a precision confound is unresolved).** Replacing the language span with someone else's makes success collapse to near the zero-token floor.
 
-**남은 교란.** 이 실행은 float16, 원래 평가와 학습 표현은 bfloat16이다. 하락이 정밀도 탓일 가능성을 배제하려면
-같은 2080 float16에서 절제하지 않은 대조, 또는 학습 프레임에서 float16과 저장 표현의 정책 행동 일치율을 재는
-오프라인 확인이 필요하다(미실행). 다만 40 %p, 바닥 근처까지의 하락을 수치 정밀도만으로 만들기는 어렵다.
+- The way it collapses is **failing to stop**:
+  - self-stops fall from 55 % to 14 %;
+  - timeouts rise from 223 to 429;
+  - wrong stops stay level, 40 vs 37.
+- The policy seems to read the judgement "the goal is here" from the language span and stop on it.
+- By object, only chair remains, at 22.4 %.
 
-**C.7–C.10과 함께 읽으면.** 정책은 언어 구간을 쓰지만, CoT 여부나 답변 길이에는 무감하다. 세 조건 모두에 공통으로
-있는 것 — 이미지를 본 질문 토큰의 상태, 또는 답의 첫머리 "Yes/No" — 이 쓰이는 정보일 가능성이 있다. 이를 가르려면
-절제 구간을 질문 토큰과 생성 토큰으로 나누어 따로 바꿔 보아야 한다.
+**The remaining confound.** This run used float16, while the original evaluation and the training representations used bfloat16.
+
+- Ruling out precision as the cause of the drop needs either a non-ablated control in the same 2080 float16 setup, or an offline check of how often the policy acts the same on float16 and on stored representations of training frames (not run).
+- Still, a drop of 40 %p down to near the floor is hard to produce from numerical precision alone.
+
+**Read together with C.7–C.10.**
+
+- The policy uses the language span, yet it is insensitive to CoT or answer length.
+- What all three conditions have in common may be the information used: the state of the question tokens after seeing the image, or the answer's opening "Yes/No".
+- Separating these requires splitting the ablated span into question tokens and generated tokens and replacing each separately.
