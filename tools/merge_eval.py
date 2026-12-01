@@ -32,13 +32,13 @@ def main() -> int:
 
     shards = sorted(CHECKPOINT_ROOT.glob(f"{args.run_name}_eval_shard*.json"))
     if not shards:
-        print(f"[merge] {args.run_name} 의 샤드 결과가 없다")
+        print(f"[merge] no shard results for {args.run_name}")
         return 1
 
     rows: list[dict] = []
     for path in shards:
         part = json.loads(path.read_text())
-        print(f"[merge] {path.name}: {len(part)} 에피소드")
+        print(f"[merge] {path.name}: {len(part)} episodes")
         rows.extend(part)
 
     ids = [row["episode_id"] for row in rows]
@@ -51,10 +51,10 @@ def main() -> int:
         wanted = {episode["episode_id"] for episode in expected}
     missing = wanted - set(ids)
 
-    print(f"\n[merge] 샤드 {len(shards)}개 | 에피소드 {len(rows)} | 고유 {len(set(ids))} | "
-          f"기대 {len(wanted)}")
+    print(f"\n[merge] {len(shards)} shards | {len(rows)} episodes | {len(set(ids))} unique | "
+          f"{len(wanted)} expected")
     if duplicates or missing or len(rows) != len(wanted):
-        print(f"[merge] 실패 — 중복 {len(duplicates)}개, 누락 {len(missing)}개")
+        print(f"[merge] FAILED — {len(duplicates)} duplicated, {len(missing)} missing")
         for name in (duplicates[:5] + sorted(missing)[:5]):
             print(f"    {name}")
         return 1
@@ -62,7 +62,7 @@ def main() -> int:
     summarise(rows)
     out = args.out or CHECKPOINT_ROOT / f"{args.run_name}_eval_val.json"
     out.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n")
-    print(f"\n[merge] {out} 저장 ({len(shards)}개 샤드를 합침)")
+    print(f"\n[merge] saved {out} (joined {len(shards)} shards)")
     return 0
 
 

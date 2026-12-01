@@ -41,7 +41,7 @@ export HF_HOME=/data/topovlm/vlm_weights/hf_cache
 export HF_HUB_CACHE=$HF_HOME/hub
 export HF_TOKEN=$(cat /data/topovlm/vlm_weights/hf_token)
 
-python -m pr2l.evaluate --run-name "${RUN_NAME:?RUN_NAME 필요}" \
-    --condition "${CONDITION:?CONDITION 필요}" --split val \
+python -m pr2l.evaluate --run-name "${RUN_NAME:?RUN_NAME required}" \
+    --condition "${CONDITION:?CONDITION required}" --split val \
     --episodes "${EPISODES:-500}" --parallel 8 \
     --out "/data/topovlm/checkpoints/pr2l_phase4/${RUN_NAME}_eval_val.json"

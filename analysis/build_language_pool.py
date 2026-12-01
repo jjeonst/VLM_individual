@@ -64,8 +64,8 @@ def main() -> int:
         arrays[f"{goal}_tokens"] = np.concatenate(spans, axis=0)
         arrays[f"{goal}_offsets"] = np.concatenate([[0], np.cumsum(lengths)]).astype(np.int64)
         chosen[goal] = names
-        print(f"[pool] {goal:11s} 궤적 {len(names)}개, 프레임 {len(lengths)}개, "
-              f"언어 토큰 평균 {np.mean(lengths):.1f} (최소 {min(lengths)}, 최대 {max(lengths)})",
+        print(f"[pool] {goal:11s} {len(names)} trajectories, {len(lengths)} frames, "
+              f"mean language tokens {np.mean(lengths):.1f} (min {min(lengths)}, max {max(lengths)})",
               flush=True)
 
     out = root / "language_pool.npz"
@@ -73,7 +73,7 @@ def main() -> int:
     (root / "language_pool.json").write_text(json.dumps(
         {"seed": args.seed, "trajectories": args.trajectories, "frames": args.frames,
          "chosen": chosen}, indent=1) + "\n")
-    print(f"[pool] {out} 저장 ({out.stat().st_size / 1e9:.2f} GB)")
+    print(f"[pool] saved {out} ({out.stat().st_size / 1e9:.2f} GB)")
     return 0
 
 

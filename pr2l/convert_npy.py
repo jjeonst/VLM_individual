@@ -73,11 +73,11 @@ def main() -> int:
 
     sources = sorted(args.root.glob("*.npz"))
     if not sources:
-        print(f"[convert] {args.root} 에 npz 가 없다")
+        print(f"[convert] no npz files under {args.root}")
         return 1
     total_source = sum(path.stat().st_size for path in sources)
-    print(f"[convert] {len(sources):,}개 / {total_source / 2**30:.1f} GB → .npy "
-          f"(워커 {args.workers}, 검증 {'끔' if args.no_verify else '켬'})", flush=True)
+    print(f"[convert] {len(sources):,} files / {total_source / 2**30:.1f} GB -> .npy "
+          f"({args.workers} workers, verification {'off' if args.no_verify else 'on'})", flush=True)
 
     written, failures, done, started = 0, [], 0, time.time()
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
@@ -92,21 +92,21 @@ def main() -> int:
                 rate = written / 2**20 / max(elapsed, 1e-9)
                 remaining = (len(sources) - done) / max(done / max(elapsed, 1e-9), 1e-9)
                 print(f"[convert] {done:,}/{len(sources):,} | {written / 2**30:.1f} GB | "
-                      f"{rate:.0f} MB/s | 남은 시간 {remaining / 60:.0f}분", flush=True)
+                      f"{rate:.0f} MB/s | {remaining / 60:.0f} min left", flush=True)
 
     elapsed = time.time() - started
-    print(f"\n[convert] 완료 {done:,}개 / {written / 2**30:.1f} GB / {elapsed / 60:.1f}분")
+    print(f"\n[convert] done: {done:,} files / {written / 2**30:.1f} GB / {elapsed / 60:.1f} min")
     if failures:
-        print(f"[convert] 실패 — 읽어들인 내용이 원본과 다르다: {len(failures)}개")
+        print(f"[convert] FAILED — {len(failures)} files read back differently from the source")
         for name in failures[:10]:
             print(f"    {name}")
         return 1
 
     made = len(list(args.root.glob("*.tokens.npy")))
     if made != len(sources):
-        print(f"[convert] 실패 — npz {len(sources):,}개인데 tokens.npy 는 {made:,}개다")
+        print(f"[convert] FAILED — {len(sources):,} npz files but {made:,} tokens.npy files")
         return 1
-    print(f"[convert] 검증 통과: npz {len(sources):,} = tokens.npy {made:,}, 내용 일치")
+    print(f"[convert] verified: {len(sources):,} npz = {made:,} tokens.npy, contents match")
     return 0
 
 

@@ -64,7 +64,7 @@ nvidia-smi --query-gpu=name --format=csv,noheader
 # and would silently widen the slice to every remaining scene. SHARDS overrides it.
 SHARD="${SHARD:-$SLURM_ARRAY_TASK_ID}"
 SHARDS="${SHARDS:-$SLURM_ARRAY_TASK_COUNT}"
-echo "[slurm] 샤드 $SHARD / $SHARDS"
+echo "[slurm] shard $SHARD / $SHARDS"
 
 # **Stagger the start, as the encoding array does.** Reading the 14 GB checkpoint is where these
 # jobs die: 10223, 10224 and 10229 went that way during encoding, and so did 14925, 14926 and
@@ -78,10 +78,10 @@ echo "[slurm] 샤드 $SHARD / $SHARDS"
 # allocation is granted, which means here.
 STAGGER=$(( (SHARD % 4) * 240 ))
 if [ "$STAGGER" -gt 0 ]; then
-    echo "[slurm] ${STAGGER}초 대기 — 같은 노드에서 체크포인트를 동시에 읽지 않도록"
+    echo "[slurm] waiting ${STAGGER} s so tasks on one node do not read the checkpoint at once"
     sleep "$STAGGER"
 fi
 
-python -m pr2l.evaluate --run-name "${RUN_NAME:?RUN_NAME 필요}" \
-    --condition "${CONDITION:?CONDITION 필요}" --split val --episodes 500 \
+python -m pr2l.evaluate --run-name "${RUN_NAME:?RUN_NAME required}" \
+    --condition "${CONDITION:?CONDITION required}" --split val --episodes 500 \
     --shard "$SHARD" --shards "$SHARDS"

@@ -56,11 +56,11 @@ def main() -> int:
     parser.add_argument("--controlled", type=Path,
                         default=Path("/data/topovlm/logs/probe_answer_length_controlled.json"))
     args = parser.parse_args()
-    runs = {"우리(prism)": json.loads(args.ours.read_text()),
+    runs = {"ours(prism)": json.loads(args.ours.read_text()),
             "controlled": json.loads(args.controlled.read_text())}
 
-    head = (f"  {'모델':12s} {'설정':12s} {'토큰':>5s} {'예/아니오':>8s} {'방종류':>6s} {'이유':>6s} "
-            f"{'설명어휘':>8s} {'notMent':>8s} {'misleading':>10s} {'쓰레기':>6s} {'반복':>5s} {'문장':>5s}")
+    head = (f"  {'model':12s} {'setting':12s} {'tokens':>5s} {'yes/no':>8s} {'room':>6s} {'reason':>6s} "
+            f"{'caption':>8s} {'notMent':>8s} {'misleading':>10s} {'garbage':>6s} {'repeat':>5s} {'sents':>5s}")
     print(head)
     for key in ("nocot_min32", "cot_min32", "nocot_min0", "cot_min0"):
         for model, data in runs.items():
@@ -73,7 +73,7 @@ def main() -> int:
                   f"{np.mean([r['sentences'] for r in rows]):5.2f}")
         print()
 
-    print("=== 가장 흔한 첫 문장 (최소 32) ===")
+    print("=== Most common first sentences (minimum 32) ===")
     pattern = re.compile(r"\b(" + "|".join(TARGETS) + r")\b")
     for key in ("nocot_min32", "cot_min32"):
         for model, data in runs.items():
@@ -81,11 +81,11 @@ def main() -> int:
             top = ";  ".join(f"{100 * c / len(data[key]):.0f}% {s[:60]}" for s, c in firsts.most_common(3))
             print(f"  {model:12s} {key:12s} {top}")
 
-    print("\n=== 같은 프레임, 두 체크포인트 (최소 32) ===")
+    print("\n=== Same frames, two checkpoints (minimum 32) ===")
     total = len(runs["controlled"]["nocot_min32"])
     for j in list(range(0, total, max(total // 6, 1)))[:6]:
-        a = runs["우리(prism)"]["nocot_min32"][j]
-        print(f"\n[{a['goal']}] {a['episode_id'][:20]} 프레임 {a['frame']}")
+        a = runs["ours(prism)"]["nocot_min32"][j]
+        print(f"\n[{a['goal']}] {a['episode_id'][:20]} frame {a['frame']}")
         for key in ("nocot_min32", "cot_min32"):
             for model, data in runs.items():
                 print(f"  {model:12s} {key:12s} {data[key][j]['text'][:200]}")

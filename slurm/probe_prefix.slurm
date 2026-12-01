@@ -37,11 +37,11 @@ if [ -n "${LIMIT:-}" ]; then
     OUT=/data/topovlm/probes/prefix_smoke
     EXTRA=(--limit "$LIMIT")
 fi
-echo "[slurm] T0 인코딩 | 샤드 $SHARD / $SHARDS | 출력 $OUT ${LIMIT:+| 궤적 $LIMIT개}"
+echo "[slurm] T0 encoding | shard $SHARD / $SHARDS | output $OUT ${LIMIT:+| $LIMIT trajectories}"
 
 # Stagger so shards on one node do not read the checkpoint together (evaluate_shard.slurm).
 STAGGER=$(( (SHARD % 4) * 240 ))
-[ "$STAGGER" -gt 0 ] && { echo "[slurm] ${STAGGER}초 대기"; sleep "$STAGGER"; }
+[ "$STAGGER" -gt 0 ] && { echo "[slurm] waiting ${STAGGER} s"; sleep "$STAGGER"; }
 
 python -m analysis.probe_prefix encode --out "$OUT" --shard "$SHARD" --shards "$SHARDS" --split-gpus \
     "${EXTRA[@]}"

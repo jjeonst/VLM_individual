@@ -79,7 +79,7 @@ TRANSITIONS_PER_UPDATE = 16_384
 # early, so the rate decays at the same rate as the baseline rather than over our own horizon.
 SCHEDULE_TRANSITIONS = 400_000_000
 EPOCHS = 40
-ACTION_NAMES = ("정지", "전진", "좌회전", "우회전")
+ACTION_NAMES = ("stop", "forward", "left", "right")
 
 
 def group_by_length(records: list[dict], frame_budget: int) -> list[list[dict]]:
@@ -153,7 +153,7 @@ def stage_locally(records: list[dict], embedding_root: Path, target: Path,
             total += source.stat().st_size
 
     if not jobs:
-        print(f"[stage] {target} 에 이미 전부 있다", flush=True)
+        print(f"[stage] everything is already in {target}", flush=True)
         return local_embeddings, target
 
     def copy_atomically(pair: tuple[Path, Path]) -> None:
@@ -166,8 +166,8 @@ def stage_locally(records: list[dict], embedding_root: Path, target: Path,
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(copy_atomically, jobs))
     elapsed = time.time() - started
-    print(f"[stage] {len(jobs):,}개 파일 {total/1e9:.1f} GB → {target} "
-          f"({elapsed:.0f}초, {total/1e6/max(elapsed, 1e-9):.0f} MB/s)", flush=True)
+    print(f"[stage] {len(jobs):,} files {total/1e9:.1f} GB -> {target} "
+          f"({elapsed:.0f} s, {total/1e6/max(elapsed, 1e-9):.0f} MB/s)", flush=True)
     return local_embeddings, target
 
 
@@ -313,7 +313,7 @@ def main() -> int:
                         help="0 removes the recurrence entirely (Listing 1's shape)")
     parser.add_argument("--side-dim", type=int, default=policy_module.SIDE_EMBED_DIM)
     parser.add_argument("--grad-clip", type=float, default=GRAD_CLIP,
-                        help="기울기 노름 상한. VC-1의 BC 설정은 0.2")
+                        help="gradient norm cap; VC-1's BC setting is 0.2")
     parser.add_argument("--summary-chunk", type=int, default=None,
                         help="run the frame summary in groups of this many frames, each "
                              "recomputed during the backward pass. Peak memory then follows "
@@ -325,7 +325,7 @@ def main() -> int:
                              "so the policy can train on Turing cards (rtx2080), which have "
                              "no bf16 units")
     parser.add_argument("--adam-eps", type=float, default=ADAM_EPS,
-                        help="AdamW의 eps. VC-1의 BC 설정은 1e-5")
+                        help="AdamW epsilon; VC-1's BC setting is 1e-5")
     parser.add_argument("--seed", type=int, default=0,
                         help="initialisation seed; the capacity experiment needs a second run "
                              "at the same size to tell a capacity effect from an unlucky draw")
@@ -353,7 +353,7 @@ def main() -> int:
     embedding_root = HABITAT_ROOT / "embeddings" / f"pr2l_habitat_web_hd_{args.condition}"
     records = read_manifest(embedding_root)
     if not records:
-        print(f"[train] {embedding_root} 에 인코딩된 궤적이 없다")
+        print(f"[train] no encoded trajectories under {embedding_root}")
         return 1
     if wanted is not None:
         records = records[:wanted]
@@ -362,7 +362,7 @@ def main() -> int:
     # for the image encoder's fused patches. Listing 1 takes it as an argument for this reason.
     widths = {r["width"] for r in records}
     if len(widths) != 1:
-        print(f"[train] 매니페스트에 폭이 섞여 있다: {sorted(widths)}")
+        print(f"[train] the manifest mixes token widths: {sorted(widths)}")
         return 1
     token_dim = widths.pop()
 
@@ -377,14 +377,14 @@ def main() -> int:
     # pass rather than after the paper's batch size, which those few steps would never reach.
     update_every = 1 if overfit else TRANSITIONS_PER_UPDATE
 
-    print(f"[train] 모드 {args.mode} | 궤적 {len(records)} | 스텝 {total_steps:,} | "
-          f"forward {len(groups)}회/epoch | epoch {epochs} | "
-          f"헤드 {args.num_heads} | 나침반 {args.heading_encoding} | 폭 {token_dim} | "
-          f"LSTM {args.lstm_hidden}x{args.lstm_layers} 부가 {args.side_dim} 시드 {args.seed} | "
-          f"클리핑 {args.grad_clip or '없음'} eps {args.adam_eps:g} amp {args.amp} "
-          f"요약조각 {args.summary_chunk or '없음'} | "
-          f"워커 {args.workers} prefetch {args.prefetch}"
-          + (" | 토큰 0 대조군" if args.zero_tokens else ""), flush=True)
+    print(f"[train] mode {args.mode} | trajectories {len(records)} | steps {total_steps:,} | "
+          f"forward {len(groups)}/epoch | epochs {epochs} | "
+          f"heads {args.num_heads} | compass {args.heading_encoding} | width {token_dim} | "
+          f"LSTM {args.lstm_hidden}x{args.lstm_layers} side {args.side_dim} seed {args.seed} | "
+          f"clip {args.grad_clip or 'none'} eps {args.adam_eps:g} amp {args.amp} "
+          f"summary chunk {args.summary_chunk or 'none'} | "
+          f"workers {args.workers} prefetch {args.prefetch}"
+          + (" | zero-token control" if args.zero_tokens else ""), flush=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     torch.manual_seed(args.seed)
@@ -412,9 +412,9 @@ def main() -> int:
         want = min(65536, hard)
         if soft < want:
             resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
-            print(f"[train] 파일 디스크립터 한도 {soft} → {want} (하드 {hard})", flush=True)
+            print(f"[train] file descriptor limit {soft} -> {want} (hard {hard})", flush=True)
     except (ImportError, ValueError, OSError) as error:
-        print(f"[train] 파일 디스크립터 한도를 올리지 못했다: {error}", flush=True)
+        print(f"[train] could not raise the file descriptor limit: {error}", flush=True)
 
     loader = DataLoader(GroupDataset(groups, embedding_root, habitat_root,
                                      zero_tokens=args.zero_tokens),
@@ -440,16 +440,16 @@ def main() -> int:
         history = resumed.get("history", [])
         if "optimiser" in resumed:
             optimiser.load_state_dict(resumed["optimiser"])
-            note = "옵티마이저 상태까지 복원"
+            note = "optimizer state restored"
         else:
             # Checkpoints written before this option existed hold weights only. AdamW's moments
             # rebuild within a few dozen updates, so the cost is a brief transient, not a
             # restart -- but it is a deviation and belongs in the log.
-            note = "옵티마이저 상태 없음 — AdamW 모멘트는 처음부터 다시 쌓인다"
-        print(f"[train] {args.resume} 에서 이어받는다: epoch {first_epoch}부터, "
-              f"전이 {seen:,} 기준 lr {rate_at(seen):.2e} | {note}", flush=True)
+            note = "no optimizer state — AdamW moments start again from zero"
+        print(f"[train] resuming from {args.resume}: from epoch {first_epoch}, "
+              f"lr {rate_at(seen):.2e} at {seen:,} transitions | {note}", flush=True)
         if first_epoch > epochs:
-            print(f"[train] 이미 {epochs} epoch을 마쳤다.")
+            print(f"[train] already finished {epochs} epochs.")
             return 0
 
     for epoch in range(first_epoch, epochs + 1):
@@ -462,9 +462,9 @@ def main() -> int:
 
         share = stats["tally"][:, 0] / np.maximum(stats["tally"][:, 1], 1)
         overall = stats["tally"][:, 0].sum() / max(stats["tally"][:, 1].sum(), 1)
-        print(f"[train] epoch {epoch:3d} | loss {stats['loss']:.4f} | 정확도 {100*overall:5.1f}% | "
-              f"lr {rate_at(seen):.2e} | 갱신 {stats['updates']:4d} | "
-              f"{time.time()-started:5.0f}s (읽기 {stats['wait']:.0f}s 계산 {stats['compute']:.0f}s) | "
+        print(f"[train] epoch {epoch:3d} | loss {stats['loss']:.4f} | accuracy {100*overall:5.1f}% | "
+              f"lr {rate_at(seen):.2e} | updates {stats['updates']:4d} | "
+              f"{time.time()-started:5.0f}s (reading {stats['wait']:.0f}s compute {stats['compute']:.0f}s) | "
               + " ".join(f"{n} {100*s:4.1f}%" for n, s in zip(ACTION_NAMES, share)), flush=True)
         history.append({"epoch": epoch, "loss": stats["loss"], "overall_accuracy": float(overall),
                         "accuracy": {n: float(s) for n, s in zip(ACTION_NAMES, share)},
@@ -503,14 +503,15 @@ def main() -> int:
     if overfit:
         final = history[-1]["overall_accuracy"]
         weakest = min(history[-1]["accuracy"].items(), key=lambda kv: kv[1])
-        print(f"\n[overfit] 최종 정확도 {100*final:.1f}% | 가장 낮은 행동: "
+        print(f"\n[overfit] final accuracy {100*final:.1f}% | weakest action: "
               f"{weakest[0]} {100*weakest[1]:.1f}%")
         if final < 0.95:
-            print("[overfit] FAILED — 궤적 20개조차 외우지 못한다. 데이터 부족으로는 설명되지 "
-                  "않으므로 표현·정책·손실·최적화 사이에 문제가 있다.")
+            print("[overfit] FAILED — cannot memorise even 20 trajectories. Too little data cannot "
+                  "explain that, so something is wrong between representation, policy, loss "
+                  "and optimiser.")
             return 1
-        print("[overfit] 통과 — 표현부터 최적화까지 연결에 문제가 없다.")
-    print(f"[train] {CHECKPOINT_ROOT / f'{args.run_name}.pt'} 저장")
+        print("[overfit] passed — representation through optimiser are wired correctly.")
+    print(f"[train] saved {CHECKPOINT_ROOT / f'{args.run_name}.pt'}")
     return 0
 
 

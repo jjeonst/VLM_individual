@@ -102,8 +102,8 @@ def encode(args) -> int:
     if args.limit:
         chosen = chosen[:: max(1, len(chosen) // args.limit)][: args.limit]
     mine = chosen[args.shard::args.shards]
-    print(f"[encode] 궤적 {len(chosen)}개 중 샤드 {args.shard}/{args.shards}: {len(mine)}개, "
-          f"프레임 {sum(len(s) for _, s in mine)}, 시연 S2 비율 {100 * revisit_rate:.2f}%",
+    print(f"[encode] shard {args.shard}/{args.shards} of {len(chosen)} trajectories: {len(mine)}, "
+          f"{sum(len(s) for _, s in mine)} frames, S2 rate in demos {100 * revisit_rate:.2f}%",
           flush=True)
 
     vlm = load_split_vlm(args.layers_on_first) if args.split_gpus else load_vlm()
@@ -171,10 +171,10 @@ def encode(args) -> int:
                  **{f"reply_{c}": np.asarray(replies[c]) for c in CONDITIONS},
                  **{f"{c}_{s}": np.stack(v).astype(np.float16) for (c, s), v in feats.items()})
         if number % 10 == 0 or number == len(mine):
-            print(f"[encode] {number}/{len(mine)} 궤적  {time.time() - started:.0f}s  "
-                  f"예: {texts['C'][-1]!r} → A {replies['A'][-1]!r} / C {replies['C'][-1]!r}",
+            print(f"[encode] {number}/{len(mine)} trajectories  {time.time() - started:.0f}s  "
+                  f"e.g. {texts['C'][-1]!r} → A {replies['A'][-1]!r} / C {replies['C'][-1]!r}",
                   flush=True)
-    print(f"[encode] 끝: {time.time() - started:.0f}s", flush=True)
+    print(f"[encode] done: {time.time() - started:.0f}s", flush=True)
     return 0
 
 
@@ -195,9 +195,9 @@ def probe(args) -> int:
         answers += list(item["node_rooms"])
     cat = {r: {k: np.concatenate(v) for k, v in d.items()} for r, d in data.items()}
     for r in ("train", "val", "test"):
-        print(f"[probe] {r}: 프레임 {len(cat[r]['traj'])}, 재방문 {cat[r]['revisit'].sum()}")
+        print(f"[probe] {r}: {len(cat[r]['traj'])} frames, {cat[r]['revisit'].sum()} revisits")
     names, counts = np.unique(answers, return_counts=True)
-    print("[probe] 노드 방 이름: " + ", ".join(f"{n} {c}" for n, c in
+    print("[probe] node room names: " + ", ".join(f"{n} {c}" for n, c in
                                           sorted(zip(names, counts), key=lambda x: -x[1])))
 
     basis = pca.load(HABITAT_ROOT / "embeddings" / f"pr2l_habitat_web_hd_{CONDITION}" / "pca.npz")
@@ -260,13 +260,13 @@ def probe(args) -> int:
                 report[key]["C_minus_D_sigma"] = gap / max(paired, 1e-9)
                 print(f"[probe] {key:26s} A {a['bacc']:.3f}  C {c['bacc']:.3f}  "
                       f"D {d['bacc']:.3f}  |  C−D {gap:+.3f} ({gap / max(paired, 1e-9):+.1f}σ)  "
-                      f"시험 {c['test']}", flush=True)
+                      f"test {c['test']}", flush=True)
     for value in report.values():
         for condition in CONDITIONS:
             value[condition].pop("boots")
     target = args.out / "report.json"
     target.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
-    print(f"[probe] {target} 저장")
+    print(f"[probe] saved {target}")
     return 0
 
 

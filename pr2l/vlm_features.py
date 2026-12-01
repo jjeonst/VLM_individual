@@ -183,8 +183,8 @@ def load_vision_backbone(device: str = "cuda"):
     # run on Turing cards, which is why the job asks for a partition that has bfloat16.
     if device.startswith("cuda") and not torch.cuda.is_bf16_supported():
         raise RuntimeError(
-            f"{torch.cuda.get_device_name(0)}는 bfloat16을 지원하지 않는다. "
-            "CoT 경로와 정밀도를 맞추려면 Ampere 이상 카드가 필요하다.")
+            f"{torch.cuda.get_device_name(0)} does not support bfloat16. "
+            "Matching the CoT path's precision needs an Ampere or newer card.")
     model = VisionOnly(backbone).to(device, dtype=torch.bfloat16)
     model.eval()
     for parameter in model.parameters():
@@ -498,7 +498,7 @@ def encode_vision_batch(vlm, frames: np.ndarray) -> list[FrameFeatures]:
 
     batch, count, width = patches.shape
     if count != VISUAL_GRID**2:
-        raise ValueError(f"패치 {count}개, {VISUAL_GRID**2}개를 기대했다")
+        raise ValueError(f"{count} patches, expected {VISUAL_GRID**2}")
 
     grid = patches.reshape(batch, VISUAL_GRID, VISUAL_GRID, width)
     grid = grid.reshape(batch, VISUAL_GRID // POOL, POOL, VISUAL_GRID // POOL, POOL, width)

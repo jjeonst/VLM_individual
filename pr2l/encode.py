@@ -96,15 +96,15 @@ def run_check(vlm, records: list[dict]) -> int:
     text_b = second.tokens[visual:visual + second.prompt_count]
     text_differs = text_a.shape != text_b.shape or not np.array_equal(text_a, text_b)
 
-    print(f"[check] 목표 '{record['object_category']}' vs '{other}'")
-    print(f"  시각 토큰 {visual}개가 동일한가: {'OK' if same_visual else 'MISMATCH'}")
-    print(f"  질문 토큰이 달라지는가:        {'OK' if text_differs else 'MISMATCH'}")
-    print(f"  토큰 수: 시각 {visual} + 질문 {first.prompt_count} + 생성 "
+    print(f"[check] goal '{record['object_category']}' vs '{other}'")
+    print(f"  {visual} visual tokens identical: {'OK' if same_visual else 'MISMATCH'}")
+    print(f"  question tokens differ:     {'OK' if text_differs else 'MISMATCH'}")
+    print(f"  token count: visual {visual} + question {first.prompt_count} + generated "
           f"{first.generated_count} = {first.tokens.shape[0]}")
-    print(f"  생성된 답 A: {first.generated_text[:160]!r}")
-    print(f"  생성된 답 B: {second.generated_text[:160]!r}")
+    print(f"  generated answer A: {first.generated_text[:160]!r}")
+    print(f"  generated answer B: {second.generated_text[:160]!r}")
     if not (same_visual and text_differs):
-        print("[check] FAILED — 표현을 꺼내는 위치가 가정과 다르다.")
+        print("[check] FAILED — the representation is not read from the assumed positions.")
         return 1
     return 0
 
@@ -130,19 +130,19 @@ def run_fit(vlm, records: list[dict], with_cot: bool, condition: str, limit: int
             per_layer[layer].update(vectors)
         if position % 200 == 0 or position == len(records):
             rate = position / (time.time() - started)
-            print(f"[fit] {position}/{len(records)} 궤적, {pooled.count} 토큰, "
-                  f"{rate:.2f} 궤적/s", flush=True)
+            print(f"[fit] {position}/{len(records)} trajectories, {pooled.count} tokens, "
+                  f"{rate:.2f} trajectories/s", flush=True)
 
     shared = pca.fit(pooled)
     separate = [pca.fit(m) for m in per_layer]
 
-    print(f"\n=== 기저 적합 결과 (표본 {len(records)} 궤적 / {pooled.count} 토큰) ===")
-    print(f"  공유 기저 전체 설명분산: {100 * shared.explained:.2f}%")
+    print(f"\n=== Basis fit ({len(records)} sampled trajectories / {pooled.count} tokens) ===")
+    print(f"  variance explained by the shared basis: {100 * shared.explained:.2f}%")
     for layer, (name, moments, own) in enumerate(zip(LAYERS, per_layer, separate)):
         norm = float(np.sqrt(np.trace(moments.covariance) / pca.DIM))
-        print(f"  층 {name}: 평균 성분 크기 {norm:.4f} | "
-              f"공유 기저로 보존 {100 * pca.retained_fraction(shared, moments):5.2f}% | "
-              f"층별 기저로 보존 {100 * own.explained:5.2f}%")
+        print(f"  layer {name}: mean component scale {norm:.4f} | "
+              f"kept by shared basis {100 * pca.retained_fraction(shared, moments):5.2f}% | "
+              f"kept by own basis {100 * own.explained:5.2f}%")
 
     root = output_root(condition)
     pca.save(root / "pca.npz", shared, {
@@ -156,7 +156,7 @@ def run_fit(vlm, records: list[dict], with_cot: bool, condition: str, limit: int
     })
     for layer, basis in zip(LAYERS, separate):
         pca.save(root / f"pca_layer{layer}.npz", basis, {"layer": layer, "reference_only": True})
-    print(f"\n[fit] {root / 'pca.npz'} 저장 (층별 기저는 비교용으로만 함께 저장)")
+    print(f"\n[fit] saved {root / 'pca.npz'} (per-layer bases saved alongside, for comparison only)")
     return 0
 
 
@@ -234,8 +234,8 @@ def run_encode(vlm, records: list[dict], with_cot: bool, condition: str,
                                     answers=answers))
         if position % 5 == 0 or position == len(records):
             elapsed = time.time() - started
-            print(f"[encode] {position}/{len(records)} 궤적, {total_frames} 프레임, "
-                  f"{total_frames / max(elapsed, 1e-9):.2f} 프레임/s", flush=True)
+            print(f"[encode] {position}/{len(records)} trajectories, {total_frames} frames, "
+                  f"{total_frames / max(elapsed, 1e-9):.2f} frames/s", flush=True)
 
     name = "all" if shard is None else f"shard{shard:03d}"
     with (manifest_dir / f"{name}.jsonl").open("w") as handle:
@@ -244,12 +244,12 @@ def run_encode(vlm, records: list[dict], with_cot: bool, condition: str,
 
     elapsed = time.time() - started
     rate = total_frames / max(elapsed, 1e-9)
-    print(f"\n[encode] 궤적 {len(written)} (이번 실행 {len(written) - reused}, "
-          f"기존 재사용 {reused}), 프레임 {total_frames}, 토큰 {total_tokens}")
-    print(f"[encode] {rate:.2f} 프레임/s | 프레임당 평균 토큰 "
+    print(f"\n[encode] {len(written)} trajectories ({len(written) - reused} this run, "
+          f"{reused} reused), {total_frames} frames, {total_tokens} tokens")
+    print(f"[encode] {rate:.2f} frames/s | mean tokens per frame "
           f"{total_tokens / max(total_frames, 1):.1f}")
-    print(f"[encode] 전체 1,219,318 프레임 환산: GPU 1개로 "
-          f"{1219318 / max(rate, 1e-9) / 3600:.1f} 시간")
+    print(f"[encode] all 1,219,318 frames at this rate on one GPU: "
+          f"{1219318 / max(rate, 1e-9) / 3600:.1f} hours")
     return 0
 
 

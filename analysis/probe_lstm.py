@@ -112,7 +112,7 @@ def extract(args) -> int:
                  scene=record["scene_key"], role=role[record["scene_key"]])
         if number % 200 == 0:
             print(f"[extract] {number}/{len(records)}  {time.time() - started:.0f}s", flush=True)
-    print(f"[extract] 끝: {len(records)} 궤적, {time.time() - started:.0f}s", flush=True)
+    print(f"[extract] done: {len(records)} trajectories, {time.time() - started:.0f}s", flush=True)
     return 0
 
 
@@ -195,8 +195,8 @@ def probe(args) -> int:
             data[role][name].append(value)
     cat = {role: {k: np.concatenate(v) for k, v in parts.items()} for role, parts in data.items()}
     for role in ("train", "val", "test"):
-        print(f"[probe] {role}: 궤적 {len(data[role]['traj'])}, 스텝 {len(cat[role]['h'])}, "
-              f"재방문 스텝 {100 * np.mean(cat[role]['revisit'] > 0):.1f}%")
+        print(f"[probe] {role}: {len(data[role]['traj'])} trajectories, {len(cat[role]['h'])} steps, "
+              f"revisit steps {100 * np.mean(cat[role]['revisit'] > 0):.1f}%")
 
     rng = np.random.default_rng(0)
     # Negative control: revisit labels shuffled within each split.
@@ -258,7 +258,7 @@ def probe(args) -> int:
                                   "test_steps": int(len(test_y)),
                                   "test_positive": int(np.sum(test_y > 0)) if classes == 2 else None}
             print(f"[probe] {task:11s} {name:4s} bAcc {score:.3f} ± {sigma:.3f}  (λ {lam:g}, "
-                  f"시험 스텝 {len(test_y)})", flush=True)
+                  f"{len(test_y)} test steps)", flush=True)
         h, base = report[task]["h+t"], report[task]["x+t"]
         gap = h["bacc"] - base["bacc"]
         report[task]["ht_minus_xt_sigma"] = gap / max(np.hypot(h["sigma"], base["sigma"]), 1e-9)
@@ -268,7 +268,7 @@ def probe(args) -> int:
     suffix = f"_on_{args.test_on.name}" if args.test_on is not None else ""
     target = args.out / f"{args.run_name}{suffix}_report.json"
     target.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
-    print(f"[probe] {target} 저장")
+    print(f"[probe] saved {target}")
     return 0
 
 

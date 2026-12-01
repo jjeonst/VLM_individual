@@ -24,5 +24,5 @@ cd /home/jonghoon/Projects/VLM_individual
 
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 OUT="${OUT:-/data/topovlm/probes/prefix}"
-echo "[slurm] T0 탐침 | 출력 $OUT"
+echo "[slurm] T0 probe | output $OUT"
 python -m analysis.probe_prefix probe --out "$OUT"

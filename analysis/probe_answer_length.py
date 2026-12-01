@@ -131,17 +131,17 @@ def main() -> int:
     args = parser.parse_args()
 
     if torch.cuda.device_count() < 2:
-        print(f"GPU {torch.cuda.device_count()}장 — 두 장이 필요하다")
+        print(f"{torch.cuda.device_count()} GPUs — two are needed")
         return 1
     print(" | ".join(torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())))
 
     records = [json.loads(line) for line in MANIFEST.open()]
     chosen = pick(records, args.trajectories, args.per_trajectory)
     frames_total = sum(len(i) for _, i in chosen)
-    print(f"[probe] 궤적 {len(chosen)}개, 프레임 {frames_total}장, 설정 {len(SETTINGS)}개", flush=True)
+    print(f"[probe] {len(chosen)} trajectories, {frames_total} frames, {len(SETTINGS)} settings", flush=True)
 
     started = time.time()
-    print(f"[probe] 체크포인트 {args.model_dir}", flush=True)
+    print(f"[probe] checkpoint {args.model_dir}", flush=True)
     vlm = load_split_vlm(args.layers_on_first, args.model_dir)
     print(f"[load] {time.time() - started:.0f}s", flush=True)
 
@@ -160,15 +160,15 @@ def main() -> int:
                                      "goal": record["object_category"], "tokens": count,
                                      "text": text})
         if position % 5 == 0 or position == len(chosen):
-            print(f"[probe] {position}/{len(chosen)} 궤적, {time.time() - started:.0f}s", flush=True)
+            print(f"[probe] {position}/{len(chosen)} trajectories, {time.time() - started:.0f}s", flush=True)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(results, ensure_ascii=False, indent=1))
-    print(f"\n[probe] 저장: {args.out}")
+    print(f"\n[probe] saved {args.out}")
 
-    print("\n=== 답변 길이 (토큰) ===")
-    print(f"  {'설정':12s} {'평균':>5s} {'중앙':>5s} {'≤3':>6s} {'≤10':>6s} {'<32':>6s} {'=48':>6s} "
-          f"{'이유어휘':>7s} {'2문장+':>7s} {'NaN':>4s}")
+    print("\n=== Answer length (tokens) ===")
+    print(f"  {'setting':12s} {'mean':>5s} {'median':>5s} {'≤3':>6s} {'≤10':>6s} {'<32':>6s} {'=48':>6s} "
+          f"{'reason':>7s} {'2+ sents':>7s} {'NaN':>4s}")
     for name, _, minimum in SETTINGS:
         key = f"{name}_min{minimum}"
         rows = results[key]
@@ -181,10 +181,10 @@ def main() -> int:
               f"{100 * np.mean(n >= MAX_NEW_TOKENS):5.1f}% {100 * reason:6.1f}% {100 * multi:6.1f}% "
               f"{broken_total[key]:4d}")
 
-    print("\n=== 같은 프레임, 네 설정 ===")
+    print("\n=== Same frames, four settings ===")
     for j in range(0, len(results["nocot_min0"]), max(len(results["nocot_min0"]) // 6, 1))[:6]:
         head = results["nocot_min0"][j]
-        print(f"\n[{head['goal']}] {head['episode_id'][:20]} 프레임 {head['frame']}")
+        print(f"\n[{head['goal']}] {head['episode_id'][:20]} frame {head['frame']}")
         for name, _, minimum in SETTINGS:
             row = results[f"{name}_min{minimum}"][j]
             print(f"  {name + '_min' + str(minimum):12s} ({row['tokens']:2d}) {row['text'][:200]}")

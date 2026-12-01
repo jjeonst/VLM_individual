@@ -376,7 +376,7 @@ def render_shard(shard: str, records: list[dict], limit: int | None = None) -> d
     print(f"[render] {glb.name}: {len(manifest)} demonstrations, {frames_written} frames, "
           f"{skipped} skipped, {render_seconds:.1f}s replay "
           f"({frames_written / max(render_seconds, 1e-6):.1f} frames/s), "
-          f"목표 도달 {reached}/{len(manifest)} ({100 * rate:.0f}%), {drift}", flush=True)
+          f"reached goal {reached}/{len(manifest)} ({100 * rate:.0f}%), {drift}", flush=True)
     return {"shard": shard, "scene": glb.name, "written": len(manifest),
             "frames": frames_written, "skipped": skipped, "reached": reached,
             "drifts": all_drifts,
@@ -387,11 +387,11 @@ def render_shard(shard: str, records: list[dict], limit: int | None = None) -> d
 def describe_drift(drifts: list[float]) -> str:
     """Summarise how far the replayed positions sit from the recorded ones."""
     if not drifts:
-        return "기록된 자세 없음"
+        return "no recorded poses"
     values = np.asarray(drifts)
-    return (f"자세 오차 {len(values)}개 비교: 중앙 {np.median(values):.3f} m, "
-            f"평균 {values.mean():.3f} m, 최대 {values.max():.3f} m, "
-            f"0.05 m 이내 {100 * (values <= 0.05).mean():.0f}%")
+    return (f"pose error over {len(values)} poses: median {np.median(values):.3f} m, "
+            f"mean {values.mean():.3f} m, max {values.max():.3f} m, "
+            f"within 0.05 m {100 * (values <= 0.05).mean():.0f}%")
 
 
 def main() -> int:
@@ -440,15 +440,15 @@ def main() -> int:
           f"{totals['frames']} frames, {totals['skipped']} skipped")
     print(f"[render] {rate:.1f} frames/s, "
           f"{totals['frames'] * 900 / 1024 / 1024:.1f} GB written")
-    print(f"[render] 재생 검증 1 — 기록된 자세와의 비교: {describe_drift(drifts)}")
-    print(f"[render] 재생 검증 2 — 목표 관찰 지점 {SUCCESS_DISTANCE_M} m 이내에서 종료: "
+    print(f"[render] replay check 1 — against the recorded poses: {describe_drift(drifts)}")
+    print(f"[render] replay check 2 — ended within {SUCCESS_DISTANCE_M} m of a goal viewpoint: "
           f"{totals['reached']}/{totals['written']} ({100 * reach_rate:.1f}%)")
     if drifts and float(np.median(drifts)) > 0.05:
-        print("[render] WARNING: 재생한 위치가 기록된 위치와 벌어져 있다. 재생 절차가 "
-              "원래 궤적을 따라가지 못하고 있다는 직접적인 증거다.")
+        print("[render] WARNING: replayed positions drift from the recorded ones. This is direct "
+              "evidence that the replay does not follow the original trajectory.")
     elif reach_rate < 0.8:
-        print("[render] WARNING: 자세는 맞는데 목표 도달률이 낮다. 재생이 아니라 성공 "
-              "판정 쪽(목표 관찰 지점 조회)을 의심해야 한다.")
+        print("[render] WARNING: poses match but few replays reach the goal. Suspect the success "
+              "check (the goal viewpoint lookup), not the replay.")
     return 0
 
 

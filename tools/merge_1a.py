@@ -20,8 +20,8 @@ from pr2l.evaluate import CHECKPOINT_ROOT, DISTANCE_BINS
 
 def summarise(name: str, rows: list[dict]) -> dict:
     rate = 100 * np.mean([r["success"] for r in rows])
-    print(f"\n=== {name} · {len(rows)} 에피소드 ===")
-    print(f"  성공률 {rate:.1f}%  SPL {np.mean([r['spl'] for r in rows]):.3f}")
+    print(f"\n=== {name} · {len(rows)} episodes ===")
+    print(f"  success {rate:.1f}%  SPL {np.mean([r['spl'] for r in rows]):.3f}")
 
     by_object = defaultdict(list)
     for row in rows:
@@ -30,7 +30,7 @@ def summarise(name: str, rows: list[dict]) -> dict:
         group = by_object[key]
         print(f"    {key:12s} {len(group):4d}  {100 * np.mean(group):5.1f}%")
 
-    print("  출발 거리별")
+    print("  by starting distance")
     for low, high in DISTANCE_BINS:
         group = [r["success"] for r in rows if low <= r["start_geodesic"] < high]
         if not group:
@@ -52,33 +52,33 @@ def main() -> int:
 
     paths = sorted(args.shards.glob("validate_1a_shard0*.json"))
     if not paths:
-        print("[1-A] 샤드 결과가 없다")
+        print("[1-A] no shard results")
         return 1
 
     rows: list[dict] = []
     for path in paths:
         part = json.loads(path.read_text())
-        print(f"[1-A] {path.name}: {len(part)} 에피소드")
+        print(f"[1-A] {path.name}: {len(part)} episodes")
         rows.extend(part)
 
     ids = [r["episode_id"] for r in rows]
     duplicates = len(ids) - len(set(ids))
-    print(f"\n[1-A] 샤드 {len(paths)}개 | 에피소드 {len(rows)} | 고유 {len(set(ids))}")
+    print(f"\n[1-A] {len(paths)} shards | {len(rows)} episodes | {len(set(ids))} unique")
     if duplicates:
-        print(f"[1-A] 실패 — 중복 {duplicates}건. 샤드가 겹쳤다")
+        print(f"[1-A] FAILED — {duplicates} duplicates; the shards overlapped")
         return 1
 
-    theirs = summarise("habitat-lab 환경", rows)
+    theirs = summarise("habitat-lab environment", rows)
 
     if not args.compare.exists():
-        print(f"\n[1-A] 비교 대상 {args.compare} 이 없다")
+        print(f"\n[1-A] {args.compare} does not exist")
         return 1
     mine = json.loads(args.compare.read_text())
-    ours = summarise("우리 루프", mine)
+    ours = summarise("our loop", mine)
 
     if ours["n"] != theirs["n"]:
-        print(f"\n[1-A] 주의 — 에피소드 수가 다르다 ({ours['n']} vs {theirs['n']}). "
-              "같은 집합이 아니면 두 비율을 견줄 수 없다")
+        print(f"\n[1-A] CAUTION — episode counts differ ({ours['n']} vs {theirs['n']}). "
+              "The two rates are only comparable on the same set")
 
     gap = theirs["rate"] - ours["rate"]
     # Two independent runs over the same episodes, so the standard error of the difference is
@@ -86,20 +86,20 @@ def main() -> int:
     # how tightly either number is pinned.
     se = float(np.sqrt(sum(p * (100 - p) / n for p, n in
                            ((theirs["rate"], theirs["n"]), (ours["rate"], ours["n"])))))
-    print(f"\n=== 판정 ===")
+    print(f"\n=== Verdict ===")
     print(f"  habitat-lab   {theirs['rate']:5.1f}%")
-    print(f"  우리 루프      {ours['rate']:5.1f}%")
-    print(f"  차이          {gap:+5.1f}%p   결합 표준오차 ±{se:.1f}%p  ({abs(gap) / se:.1f}σ)")
+    print(f"  our loop      {ours['rate']:5.1f}%")
+    print(f"  difference    {gap:+5.1f}%p   combined standard error ±{se:.1f}%p  ({abs(gap) / se:.1f}σ)")
     ok = abs(gap) <= args.tolerance
-    print(f"  판정: {'통과' if ok else '실패'} (허용 ±{args.tolerance:.0f}%p)")
+    print(f"  verdict: {'pass' if ok else 'fail'} (tolerance ±{args.tolerance:.0f}%p)")
     if ok:
-        print("\n  → 평가 루프가 관대해서 높다는 설명은 닫힌다. 표준 구현이 같은 수치를 낸다.")
+        print("\n  -> 'our loop is lenient' is ruled out: the standard implementation gives the same number.")
     else:
-        print("\n  → 이 차이가 우리 평가 루프의 편향이다. 물체별·거리별 표를 대조해 어디서")
-        print("    벌어지는지 좁힐 것.")
+        print("\n  -> this difference is a bias in our evaluation loop. Compare the per-object and")
+        print("    per-distance tables to narrow down where it opens up.")
 
     args.out.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n")
-    print(f"\n[1-A] {args.out} 저장")
+    print(f"\n[1-A] saved {args.out}")
     return 0 if ok else 1
 
 

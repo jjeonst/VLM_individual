@@ -32,10 +32,10 @@ from pr2l.evaluate import CHECKPOINT_ROOT
 
 PAPER, PAPER_N = 11.6, 2000
 
-RUNS = [("기준   (없음 · 1e-8, 시드 0)", "stageB_image", "base"),
-        ("기준′  (없음 · 1e-8, 시드 1)", "stageB_imgBase2", "base2"),
+RUNS = [("base   (none · 1e-8, seed 0)", "stageB_image", "base"),
+        ("base′  (none · 1e-8, seed 1)", "stageB_imgBase2", "base2"),
         ("C1     (0.2  · 1e-8)", "stageB_imgC1", "c1"),
-        ("C2     (없음 · 1e-5)", "stageB_imgC2", "c2"),
+        ("C2     (none · 1e-5)", "stageB_imgC2", "c2"),
         ("C3     (0.2  · 1e-5)", "stageB_imgC3", "c3")]
 
 
@@ -65,65 +65,65 @@ def main() -> int:
     args = parser.parse_args()
 
     found: dict[str, tuple[float, int]] = {}
-    print(f"{'실행':30s} {'성공률':>8s} {'에피소드':>8s} {'논문 대비':>9s}")
+    print(f"{'run':30s} {'success':>8s} {'episodes':>8s} {'vs paper':>9s}")
     for label, name, key in RUNS:
         got = rate(name)
         if got is None:
-            print(f"  {label:28s} {'미완료':>8s}")
+            print(f"  {label:28s} {'missing':>8s}")
             continue
         found[key] = got
-        print(f"  {label:28s} {got[0]:7.1f}% {got[1]:8d} {got[0] / PAPER:8.2f}배")
-    print(f"  {'논문':28s} {PAPER:7.1f}% {PAPER_N:8d}")
+        print(f"  {label:28s} {got[0]:7.1f}% {got[1]:8d} {got[0] / PAPER:8.2f}x")
+    print(f"  {'paper':28s} {PAPER:7.1f}% {PAPER_N:8d}")
 
     need = {"base", "base2", "c3"}
     if not need <= set(found):
-        print(f"\n[C] 아직 판정할 수 없다 — {sorted(need - set(found))} 이 없다")
+        print(f"\n[C] cannot judge yet — {sorted(need - set(found))} missing")
         return 1
 
-    print("\n=== 비교 ===")
-    seed_gap = gap(found["base"], found["base2"], "시드  |기준 - 기준′|")
-    recipe_gap = gap(found["base"], found["c3"], "레시피 |기준 - C3|")
-    gap(found["c3"], (PAPER, PAPER_N), "C3 - 논문")
-    for key, label in (("c1", "클리핑만 |기준 - C1|"), ("c2", "eps만   |기준 - C2|")):
+    print("\n=== Comparisons ===")
+    seed_gap = gap(found["base"], found["base2"], "seed   |base - base′|")
+    recipe_gap = gap(found["base"], found["c3"], "recipe |base - C3|")
+    gap(found["c3"], (PAPER, PAPER_N), "C3 - paper")
+    for key, label in (("c1", "clip only |base - C1|"), ("c2", "eps only  |base - C2|")):
         if key in found:
             gap(found["base"], found[key], label)
 
-    print("\n=== 판정 ===")
+    print("\n=== Verdict ===")
     # Criterion 3 first: it decides whether the rest can be read at all.
     if seed_gap >= recipe_gap:
-        print("  ③ 검정력 부족 — 시드만 바꿔도 레시피를 바꾼 만큼 움직인다.")
-        print("     시드를 더 돌리기 전에는 나머지를 읽을 수 없다.")
+        print("  (3) underpowered — changing only the seed moves the result as much as the recipe.")
+        print("     The rest cannot be read before more seeds are run.")
         return 1
-    print(f"  ③ 통과 — 레시피 효과가 시드 효과의 {recipe_gap / max(seed_gap, 1e-9):.1f}배")
+    print(f"  (3) pass — the recipe effect is {recipe_gap / max(seed_gap, 1e-9):.1f}x the seed effect")
 
     near = abs(found["c3"][0] - PAPER) <= args.tolerance
     if near:
         covered = found["base"][0] - found["c3"][0]
         total = found["base"][0] - PAPER
-        print(f"  ① C3가 논문 부근이다 — 격차 {total:.1f}%p 중 {covered:.1f}%p "
-              f"({100 * covered / total:.0f}%)를 레시피가 덮는다.")
+        print(f"  (1) C3 is near the paper — the recipe covers {covered:.1f}%p of the {total:.1f}%p gap "
+              f"({100 * covered / total:.0f}%).")
     else:
-        print(f"  ④ C3({found['c3'][0]:.1f}%)가 논문 부근이 아니다. 레시피는 격차를 "
-              "설명하지 못한다.")
+        print(f"  (4) C3 ({found['c3'][0]:.1f}%) is not near the paper. The recipe does not "
+              "explain the gap.")
 
     if {"c1", "c2"} <= set(found):
         d1 = found["base"][0] - found["c1"][0]
         d2 = found["base"][0] - found["c2"][0]
-        print(f"\n  ② 분해 — 클리핑만 {d1:+.1f}%p | eps만 {d2:+.1f}%p | "
-              f"둘 다 {found['base'][0] - found['c3'][0]:+.1f}%p")
+        print(f"\n  (2) decomposition — clip only {d1:+.1f}%p | eps only {d2:+.1f}%p | "
+              f"both {found['base'][0] - found['c3'][0]:+.1f}%p")
         # A sum well below the joint effect means the two are not independent -- which is what
         # the mechanism predicts, eps being what lets the cap take hold.
         joint = found["base"][0] - found["c3"][0]
-        print(f"     단독 효과의 합 {d1 + d2:+.1f}%p 대 함께 켰을 때 {joint:+.1f}%p")
+        print(f"     sum of single effects {d1 + d2:+.1f}%p vs both together {joint:+.1f}%p")
         if d1 + d2 < joint - 2:
-            print("     -> 함께 켰을 때가 더 크다. 두 설정이 상호작용한다는 뜻이며,")
-            print("        eps가 커야 클리핑이 실제로 물린다는 읽기와 맞는다.")
+            print("     -> together is larger. The two settings interact, which fits the reading")
+            print("        that clipping only bites once eps is large.")
         elif abs(d1) > abs(d2):
-            print("     -> 클리핑이 주된 몫이다.")
+            print("     -> clipping carries most of it.")
         else:
-            print("     -> eps가 주된 몫이다.")
+            print("     -> eps carries most of it.")
     else:
-        print("\n  ② C1·C2가 아직 없어 분해할 수 없다.")
+        print("\n  (2) C1 and C2 are not in yet, so no decomposition.")
     return 0
 
 

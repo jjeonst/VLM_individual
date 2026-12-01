@@ -89,7 +89,7 @@ def main() -> int:
         counts = (~trajectory.token_padding).sum(axis=1)
         prompt = prompt_length(counts)
         if prompt <= 0:
-            print(f"[attn] {record['episode_id']}: 질문 길이 추정 실패 ({prompt}), 건너뜀")
+            print(f"[attn] {record['episode_id']}: could not infer the question length ({prompt}), skipped")
             continue
 
         tokens = torch.from_numpy(trajectory.tokens.astype(np.float32)).unsqueeze(0)
@@ -105,27 +105,27 @@ def main() -> int:
             frames_seen += 1
 
     if not frames_seen:
-        print("[attn] 볼 수 있는 프레임이 없다")
+        print("[attn] no frames to look at")
         return 1
 
     share = totals / totals.sum()
     even = spans / spans.sum()
-    names = ("시각 16", "질문", "생성 답변")
+    names = ("visual 16", "question", "answer")
 
-    print(f"\n=== CLS 질의의 어텐션 분포 ({frames_seen:,} 프레임, 궤적 {len(records)}) ===")
-    print(f"{'구간':10s} {'토큰 비중':>10s} {'어텐션 비중':>12s} {'배율':>8s}")
+    print(f"\n=== Where the CLS query attends ({frames_seen:,} frames, {len(records)} trajectories) ===")
+    print(f"{'span':10s} {'token share':>10s} {'attention':>12s} {'ratio':>8s}")
     for index, name in enumerate(names):
         ratio = share[index] / max(even[index], 1e-9)
         print(f"{name:10s} {100*even[index]:9.1f}% {100*share[index]:11.1f}% {ratio:7.2f}x")
 
     text = share[1] + share[2]
-    print(f"\n텍스트(질문+생성) 어텐션 비중: {100*text:.1f}% "
-          f"(토큰 비중 {100*(even[1]+even[2]):.1f}%)")
+    print(f"\nattention on text (question + answer): {100*text:.1f}% "
+          f"(token share {100*(even[1]+even[2]):.1f}%)")
     if text < 0.05:
-        print("[attn] 경고 — 질의가 텍스트를 거의 보지 않는다. 이 정책은 사실상 "
-              "이미지 인코더 기준선이고, 논문의 격차를 재현할 수 없다.")
+        print("[attn] WARNING — the query barely looks at the text. This policy is in effect the "
+              "image-encoder baseline and cannot reproduce the paper's gap.")
         return 1
-    print("[attn] 질의가 텍스트 위치를 실제로 사용한다.")
+    print("[attn] the query does use the text positions.")
     return 0
 
 

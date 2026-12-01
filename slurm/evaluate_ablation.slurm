@@ -44,13 +44,13 @@ nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 
 SHARD="${SHARD:-$SLURM_ARRAY_TASK_ID}"
 SHARDS="${SHARDS:-$SLURM_ARRAY_TASK_COUNT}"
-echo "[slurm] 언어 절제 ${ABLATE:-all} | ${RUN_NAME:?RUN_NAME 필요} | ${CONDITION:?CONDITION 필요} | 샤드 $SHARD / $SHARDS"
+echo "[slurm] language ablation ${ABLATE:-all} | ${RUN_NAME:?RUN_NAME required} | ${CONDITION:?CONDITION required} | shard $SHARD / $SHARDS"
 
 # Stagger the start so two shards on one node do not read the 14 GB checkpoint together
 # (evaluate_shard.slurm has the history).
 STAGGER=$(( (SHARD % 4) * 240 ))
 if [ "$STAGGER" -gt 0 ]; then
-    echo "[slurm] ${STAGGER}초 대기"
+    echo "[slurm] waiting ${STAGGER} s"
     sleep "$STAGGER"
 fi
 

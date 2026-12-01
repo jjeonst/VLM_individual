@@ -36,7 +36,7 @@ def main() -> int:
     args = parser.parse_args()
 
     rows = json.loads((CHECKPOINT_ROOT / f"{args.from_run}_eval_val.json").read_text())
-    print(f"[subset] {args.from_run}: {len(rows)} 에피소드에서 {args.count}개를 고른다")
+    print(f"[subset] {args.from_run}: picking {args.count} of {len(rows)} episodes")
 
     by_object = defaultdict(list)
     for row in rows:
@@ -52,8 +52,8 @@ def main() -> int:
     ids = sorted(row["episode_id"] for row in chosen)
     args.out.write_text(json.dumps(ids, indent=0) + "\n")
 
-    print(f"\n[subset] {len(ids)} 에피소드 -> {args.out}")
-    print(f"{'물체':14s} {'전체':>6s} {'부분':>6s} {'비율':>8s}  성공률 전체 / 부분")
+    print(f"\n[subset] {len(ids)} episodes -> {args.out}")
+    print(f"{'object':14s} {'all':>6s} {'subset':>6s} {'share':>8s}  success all / subset")
     for name in sorted(by_object):
         whole = by_object[name]
         part = [r for r in chosen if r["object_category"] == name]
@@ -64,9 +64,9 @@ def main() -> int:
 
     # The whole point of the subset is that the finished run's value on it stands in for the
     # value on all 500, so the two are printed together rather than left to be trusted.
-    print(f"\n[subset] {args.from_run} 성공률: 전체 500 "
+    print(f"\n[subset] {args.from_run} success: all 500 "
           f"{100 * np.mean([r['success'] for r in rows]):.1f}%  |  "
-          f"부분 {len(chosen)} {100 * np.mean([r['success'] for r in chosen]):.1f}%")
+          f"subset {len(chosen)} {100 * np.mean([r['success'] for r in chosen]):.1f}%")
 
     for other in ("stageB_image", "stageB_zero"):
         path = CHECKPOINT_ROOT / f"{other}_eval_val.json"
@@ -74,9 +74,9 @@ def main() -> int:
             continue
         part = [r for r in json.loads(path.read_text()) if r["episode_id"] in set(ids)]
         whole = json.loads(path.read_text())
-        print(f"[subset] {other:14s} 성공률: 전체 {len(whole)} "
+        print(f"[subset] {other:14s} success: all {len(whole)} "
               f"{100 * np.mean([r['success'] for r in whole]):.1f}%  |  "
-              f"부분 {len(part)} {100 * np.mean([r['success'] for r in part]):.1f}%")
+              f"subset {len(part)} {100 * np.mean([r['success'] for r in part]):.1f}%")
     return 0
 
 

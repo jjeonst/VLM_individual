@@ -65,11 +65,11 @@ def stats(texts, tok, label):
         })
     m = lambda k: 100 * np.mean([r[k] for r in rows])
     print(f"\n[{label}] n={n}")
-    print(f"  토큰 평균 {np.mean(ids):.1f} · 중앙 {np.median(ids):.0f} · 범위 {min(ids)}-{max(ids)}"
-          f" · 문장 수 평균 {np.mean([r['sentences'] for r in rows]):.2f}")
-    print(f"  예/아니오로 시작 {m('yesno'):5.1f}% | 방 종류 언급 {m('room'):5.1f}% | 이유 어휘 {m('reason'):5.1f}%")
-    print(f"  '설명/목록/언급' 어휘 {m('caption'):5.1f}% | \"not mentioned in the image\" {m('not_mentioned'):5.1f}%")
-    print(f"  문장 도중 끊김 {m('truncated'):5.1f}% | 쓰레기 {m('garbage'):5.1f}% | 문장 반복 {m('repeat'):5.1f}%")
+    print(f"  tokens mean {np.mean(ids):.1f} · median {np.median(ids):.0f} · range {min(ids)}-{max(ids)}"
+          f" · mean sentences {np.mean([r['sentences'] for r in rows]):.2f}")
+    print(f"  starts yes/no {m('yesno'):5.1f}% | names a room {m('room'):5.1f}% | reason words {m('reason'):5.1f}%")
+    print(f"  'describe/list/mention' words {m('caption'):5.1f}% | \"not mentioned in the image\" {m('not_mentioned'):5.1f}%")
+    print(f"  cut mid-sentence {m('truncated'):5.1f}% | garbage {m('garbage'):5.1f}% | repeated sentence {m('repeat'):5.1f}%")
     return rows
 
 
@@ -87,14 +87,14 @@ def manifest_answers(condition):
 
 def main():
     tok = AutoTokenizer.from_pretrained("meta-llama/Llama-2-7b-hf")
-    stats(PAPER, tok, "논문 예시 (Table 4 + Figure 1)")
-    stats(PAPER[:6], tok, "논문 Table 4만")
+    stats(PAPER, tok, "paper examples (Table 4 + Figure 1)")
+    stats(PAPER[:6], tok, "paper Table 4 only")
     cot = manifest_answers("cot_fixed")
     nocot = manifest_answers("nocot")
-    stats([a for _, a in cot], tok, "우리 CoT 인코딩 (bf16, 매니페스트)")
-    stats([a for _, a in nocot], tok, "우리 no-CoT 인코딩 (bf16, 매니페스트)")
+    stats([a for _, a in cot], tok, "our CoT encoding (bf16, manifest)")
+    stats([a for _, a in nocot], tok, "our no-CoT encoding (bf16, manifest)")
 
-    print("\n=== 가장 흔한 첫 문장 ===")
+    print("\n=== Most common first sentences ===")
     for label, data in (("CoT", cot), ("no-CoT", nocot)):
         first = Counter(re.sub(r"\b(" + "|".join(TARGETS) + r")\b", "<T>", sentences(a)[0] if sentences(a) else "")
                         for _, a in data)
@@ -103,14 +103,14 @@ def main():
         for s, c in first.most_common(6):
             print(f"    {100 * c / total:5.1f}%  {s[:110]}")
 
-    print("\n=== 목표 이름이 답에 그대로 나오는 비율 (tv_monitor) ===")
+    print("\n=== Share of answers that repeat the goal name verbatim (tv_monitor) ===")
     for label, data in (("CoT", cot), ("no-CoT", nocot)):
         tv = [a for g, a in data if g == "tv_monitor"]
         lit = np.mean(["tv_monitor" in a for a in tv]) if tv else float("nan")
-        print(f"  {label}: tv_monitor 에피소드 답 {len(tv)}개 중 'tv_monitor' 문자열 포함 {100 * lit:.1f}%")
+        print(f"  {label}: of {len(tv)} tv_monitor answers, {100 * lit:.1f}% contain the string 'tv_monitor'")
 
     rng = np.random.default_rng(0)
-    print("\n=== 무작위 표본 (CoT 6 / no-CoT 6) ===")
+    print("\n=== Random sample (CoT 6 / no-CoT 6) ===")
     for label, data in (("CoT", cot), ("no-CoT", nocot)):
         for i in rng.choice(len(data), 6, replace=False):
             g, a = data[i]

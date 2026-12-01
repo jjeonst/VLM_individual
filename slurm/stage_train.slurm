@@ -39,7 +39,7 @@ export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 ulimit -n 65536
 
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
-echo "[slurm] $(hostname) | ${CONDITION:?CONDITION 필요} → ${STAGE_DIR:?STAGE_DIR 필요}"
+echo "[slurm] $(hostname) | ${CONDITION:?CONDITION required} → ${STAGE_DIR:?STAGE_DIR required}"
 
 ROOT="/data/topovlm/habitat/embeddings/pr2l_habitat_web_hd_${CONDITION}"
 EXPECTED="${EXPECTED:-7824}"
@@ -54,18 +54,18 @@ except Exception:
     print(0)
 PYEOF
 )
-echo "[slurm] 매니페스트 궤적 ${COUNT} / ${EXPECTED}"
+echo "[slurm] manifest trajectories ${COUNT} / ${EXPECTED}"
 if [ "$COUNT" -ne "$EXPECTED" ]; then
-    echo "[slurm] 인코딩이 온전하지 않다. 부족한 채로 학습하면 결과가 조용히 틀린다."
+    echo "[slurm] the encoding is incomplete. Training on a partial set would be silently wrong."
     exit 1
 fi
 
 NEEDED_GB="${NEEDED_GB:-400}"
 FREE_GB=$(df -BG --output=avail "$(dirname "$STAGE_DIR")" 2>/dev/null | tail -1 | tr -dc '0-9')
 STAGED_GB=$(du -sBG "$STAGE_DIR" 2>/dev/null | tr -dc '0-9' || echo 0)
-echo "[slurm] 로컬 여유 ${FREE_GB} GB, 이미 스테이징 ${STAGED_GB} GB (필요 ${NEEDED_GB} GB)"
+echo "[slurm] local free ${FREE_GB} GB, already staged ${STAGED_GB} GB (need ${NEEDED_GB} GB)"
 if [ "${STAGED_GB:-0}" -lt 100 ] && { [ -z "$FREE_GB" ] || [ "$FREE_GB" -lt "$NEEDED_GB" ]; }; then
-    echo "[slurm] 로컬 디스크가 부족하다."
+    echo "[slurm] not enough local disk."
     exit 1
 fi
 
@@ -81,15 +81,15 @@ from pr2l.train import stage_locally
 condition, target = sys.argv[1], Path(sys.argv[2])
 root = Path(f"/data/topovlm/habitat/embeddings/pr2l_habitat_web_hd_{condition}")
 records = dataset.read_manifest(root)
-print(f"[stage] {len(records):,}개 궤적", flush=True)
+print(f"[stage] {len(records):,} trajectories", flush=True)
 stage_locally(records, root, target, workers=8)
 PYEOF
 
 python -m pr2l.convert_npy --root "$STAGE_DIR/embeddings/train" --workers "${SLURM_CPUS_PER_TASK:-8}"
 
-CHECKPOINT="/data/topovlm/checkpoints/pr2l_phase4/${RUN_NAME:?RUN_NAME 필요}.pt"
+CHECKPOINT="/data/topovlm/checkpoints/pr2l_phase4/${RUN_NAME:?RUN_NAME required}.pt"
 RESUME=()
-[ -f "$CHECKPOINT" ] && { RESUME=(--resume "$CHECKPOINT"); echo "[slurm] 이어받기: $CHECKPOINT"; }
+[ -f "$CHECKPOINT" ] && { RESUME=(--resume "$CHECKPOINT"); echo "[slurm] resuming: $CHECKPOINT"; }
 
 CLIPARG=()
 [ -n "${CLIP:-}" ] && CLIPARG=(--grad-clip "$CLIP")

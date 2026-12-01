@@ -31,7 +31,7 @@ if [ -n "${LIMIT:-}" ]; then
     OUT=/data/topovlm/probes/lstm_smoke
     EXTRA=(--limit "$LIMIT")
 fi
-echo "[slurm] $RUN_NAME | $CONDITION | 출력 $OUT ${LIMIT:+| 궤적 $LIMIT개}"
+echo "[slurm] $RUN_NAME | $CONDITION | output $OUT ${LIMIT:+| $LIMIT trajectories}"
 
 [ -n "${PROBE_ONLY:-}" ] || python -m analysis.probe_lstm extract --run-name "$RUN_NAME" --condition "$CONDITION" --out "$OUT" "${EXTRA[@]}"
 [ -n "${TEST_ON:-}" ] && EXTRA+=(--test-on "$TEST_ON")

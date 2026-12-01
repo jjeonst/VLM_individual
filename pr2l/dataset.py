@@ -274,12 +274,12 @@ def read_manifest(embedding_root: Path) -> list[dict]:
 
 if __name__ == "__main__":
     errors = check_against_habitat()
-    print("Habitat 센서와의 최대 오차:")
+    print("Largest difference from the Habitat sensors:")
     for name, value in errors.items():
         print(f"  {name:20s} {value:.3e}")
-    assert max(errors.values()) < 1e-4, "상대 자세 변환이 Habitat 구현과 다르다"
-    print("  → 상대 자세 변환이 Habitat 구현과 일치")
+    assert max(errors.values()) < 1e-4, "relative pose conversion differs from Habitat's"
+    print("  -> relative pose conversion matches Habitat's")
 
     demo = np.array([0, 1, 1, 1, 2, 2, 0], dtype=np.int64)
-    print(f"\ninflection 가중 예시 (행동 {demo.tolist()}):")
+    print(f"\ninflection weights, example (actions {demo.tolist()}):")
     print(f"  {np.round(inflection_weights(demo), 2).tolist()}")

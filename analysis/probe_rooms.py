@@ -152,11 +152,11 @@ def label(args) -> int:
                                  "vlm": str(item["node_rooms"][node])})
         finally:
             sim.close()
-        print(f"[label] 장면 {number}/{len(by_scene)} {scene.split('/')[-2]}: 누적 노드 {len(rows)}",
+        print(f"[label] scene {number}/{len(by_scene)} {scene.split('/')[-2]}: {len(rows)} nodes so far",
               flush=True)
     target = OUT / ("labels_smoke.jsonl" if args.limit else "labels.jsonl")
     target.write_text("".join(json.dumps(r) + "\n" for r in rows))
-    print(f"[label] {target} 저장 ({len(rows)} 노드)")
+    print(f"[label] saved {target} ({len(rows)} nodes)")
     return 0
 
 
@@ -164,8 +164,8 @@ def score(args) -> int:
     rows = [json.loads(line) for line in (OUT / args.labels).open()]
     judged = [r for r in rows if r["truth"]]
     right = [r["vlm"] in r["truth"] for r in judged]
-    print(f"[score] 노드 {len(rows)}, 판정 가능 {len(judged)} ({100 * len(judged) / len(rows):.0f}%), "
-          f"전체 정확도 {100 * np.mean(right):.1f}%")
+    print(f"[score] {len(rows)} nodes, {len(judged)} judgeable ({100 * len(judged) / len(rows):.0f}%), "
+          f"overall accuracy {100 * np.mean(right):.1f}%")
     report = {"nodes": len(rows), "judged": len(judged), "accuracy": float(np.mean(right))}
 
     # Recall on regions that earn exactly one name: of nodes standing in a plain bathroom, how
@@ -176,15 +176,15 @@ def score(args) -> int:
         if len(r["truth"]) == 1:
             single[r["truth"][0]].append(r["vlm"])
     report["single_region_recall"] = {}
-    print("[score] 단일 이름 구역에서 VLM이 맞힌 비율 (주요 6개 방 기준 50 %)")
+    print("[score] share the VLM names correctly in single-name regions (bar: 50 % for the six main rooms)")
     for room in list(MAIN_ROOMS) + [r for r in ROOM_RULES if r not in MAIN_ROOMS]:
         answers = single.get(room, [])
         if not answers:
             continue
         rate = float(np.mean([a == room for a in answers]))
         common = Counter(answers).most_common(3)
-        flag = (" 통과" if rate >= 0.5 else " 미달") if room in MAIN_ROOMS else ""
-        print(f"  {room:12s} n={len(answers):5d}  {100 * rate:5.1f}%{flag}   VLM 답 상위: {common}")
+        flag = (" pass" if rate >= 0.5 else " below") if room in MAIN_ROOMS else ""
+        print(f"  {room:12s} n={len(answers):5d}  {100 * rate:5.1f}%{flag}   top VLM answers: {common}")
         report["single_region_recall"][room] = {"n": len(answers), "rate": rate,
                                                 "answers": dict(Counter(answers))}
 
@@ -194,7 +194,7 @@ def score(args) -> int:
     for r in judged:
         said[r["vlm"]].append(r["vlm"] in r["truth"])
     report["answer_precision"] = {k: {"n": len(v), "rate": float(np.mean(v))} for k, v in said.items()}
-    print("[score] VLM이 그 이름을 댔을 때 맞은 비율")
+    print("[score] share correct when the VLM gives each name")
     for k, v in sorted(said.items(), key=lambda kv: -len(kv[1])):
         print(f"  {k:12s} n={len(v):5d}  {100 * np.mean(v):5.1f}%")
     (OUT / "rooms_report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))

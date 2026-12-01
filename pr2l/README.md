@@ -1,16 +1,16 @@
-# pr2l — 재현의 본체
+# pr2l — the reproduction itself
 
-PR2L 파이프라인이다. 위에서 아래 순서로 데이터가 흐른다. 다른 폴더는 모두 이 폴더를 가져다 쓴다.
+The PR2L pipeline. Data flows from top to bottom. Every other folder imports from here.
 
-| 순서 | 파일 | 하는 일 |
+| Step | File | What it does |
 |---|---|---|
-| 1 | `subsample.py` | Habitat-Web 사람 시연을 받아 논문의 부표본(7,824개)을 고른다. |
-| 2 | `render.py` | 고른 시연을 시뮬레이터에서 재생해 프레임, 행동, 자세를 저장한다. |
-| 3 | `vlm_features.py` | VLM(Prismatic 7B)에 프레임과 질문을 넣고 마지막 두 층의 은닉 상태를 꺼낸다. 모델 로딩도 여기에 있다. |
-| 4 | `encode.py` | 모든 프레임을 3번으로 인코딩해 디스크에 저장한다. |
-| 4 | `pca.py` | 4096차원을 1024차원으로 줄이는 PCA 기저를 구하고, 잃는 분산을 잰다. |
-| 5 | `convert_npy.py` | 저장한 표현을 학습 때 빨리 읽히는 배열 파일로 바꾼다. |
-| 6 | `dataset.py` | 궤적 하나의 표현, 행동, GPS·나침반을 정책 입력 형태로 묶는다. |
-| 6 | `policy.py` | 정책 신경망: 프레임 요약 Transformer + 부가 입력 + 2층 LSTM. |
-| 6 | `train.py` | 행동 복제(BC)로 정책을 학습한다. |
-| 7 | `evaluate.py` | 처음 보는 건물 20개에서 정책을 돌려 성공률·SPL을 잰다. 언어 절제, 상태 저장 옵션도 여기에 있다. |
+| 1 | `subsample.py` | Downloads the Habitat-Web human demonstrations and takes the paper's subsample (7,824 trajectories). |
+| 2 | `render.py` | Replays the selected demonstrations in the simulator and stores frames, actions and poses. |
+| 3 | `vlm_features.py` | Feeds a frame and a question to the VLM (Prismatic 7B) and reads the hidden states of its last two layers. Model loading also lives here. |
+| 4 | `encode.py` | Encodes every frame with step 3 and stores the result on disk. |
+| 4 | `pca.py` | Fits the PCA basis that reduces 4096 dimensions to 1024 and measures the variance lost. |
+| 5 | `convert_npy.py` | Rewrites the stored representations as arrays that load quickly during training. |
+| 6 | `dataset.py` | Assembles one trajectory's representations, actions and GPS/compass readings into policy inputs. |
+| 6 | `policy.py` | The policy network: frame-summary Transformer + side inputs + 2-layer LSTM. |
+| 6 | `train.py` | Trains the policy by behaviour cloning (BC). |
+| 7 | `evaluate.py` | Runs the policy in 20 unseen buildings and measures success and SPL. Also holds the language-ablation and state-saving options. |

@@ -31,11 +31,11 @@ RUN_NAME="${RUN_NAME:-stageB_nocotMin0C3}"
 CONDITION="${CONDITION:-nocot_min0}"
 SHARD="${SHARD:-$SLURM_ARRAY_TASK_ID}"
 SHARDS="${SHARDS:-$SLURM_ARRAY_TASK_COUNT}"
-echo "[slurm] 상태 저장 평가 $RUN_NAME | $CONDITION | 샤드 $SHARD / $SHARDS"
+echo "[slurm] evaluation saving states $RUN_NAME | $CONDITION | shard $SHARD / $SHARDS"
 
 # Stagger so two shards on one node do not read the checkpoint together (evaluate_shard.slurm).
 STAGGER=$(( (SHARD % 4) * 240 ))
-[ "$STAGGER" -gt 0 ] && { echo "[slurm] ${STAGGER}초 대기"; sleep "$STAGGER"; }
+[ "$STAGGER" -gt 0 ] && { echo "[slurm] waiting ${STAGGER} s"; sleep "$STAGGER"; }
 
 python -m pr2l.evaluate --run-name "$RUN_NAME" --condition "$CONDITION" --split val --episodes 500 \
     --shard "$SHARD" --shards "$SHARDS" --label states \

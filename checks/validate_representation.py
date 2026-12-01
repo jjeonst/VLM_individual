@@ -104,7 +104,7 @@ def main() -> int:
     # frames), so pick from the intersection.
     usable = [r for r in records if r["episode_id"] in encoded][:args.trajectories]
     if not usable:
-        print("[3-A] 인코딩된 궤적과 렌더가 모두 있는 것이 없다")
+        print("[3-A] no trajectory has both an encoding and a render")
         return 1
 
     basis = pca.load(root / "pca.npz")
@@ -147,29 +147,29 @@ def main() -> int:
         print("=" * 78)
         for item in rows:
             print(f"  {item['frame']:22s} {item['shape']:>22s} "
-                  f"상대 {item['relative']:.2e}  코사인 {item.get('cosine', float('nan')):.6f}")
+                  f"relative {item['relative']:.2e}  cosine {item.get('cosine', float('nan')):.6f}")
         worst = max(item["relative"] for item in rows)
         agreed = sum(np.isfinite(item["relative"]) for item in rows)
-        print(f"\n  모양 일치 {agreed}/{len(rows)} | 최대 상대 불일치 {worst:.2e}")
+        print(f"\n  shapes agree {agreed}/{len(rows)} | largest relative difference {worst:.2e}")
         if tolerance is None:
             print()
             return True
         ok = worst <= tolerance
-        print(f"  판정: {'통과' if ok else '실패'} (허용 {tolerance:.0e})\n")
+        print(f"  verdict: {'pass' if ok else 'fail'} (tolerance {tolerance:.0e})\n")
         return ok
 
     # The deterministic block first. It is the one that carries the claim: the pooled visual
     # tokens and the question come out of the prefill, so if they agree then the image transform,
     # the layer slice, the pooling, the PCA basis and the stored dtype all agree, and whatever
     # else disagrees can only be the sampled text.
-    passed = report("3-A(가)  결정적 블록 — 풀링 시각 16 + 질문 18 (표집 무관)",
+    passed = report("3-A(a)  deterministic block — 16 pooled visual + 18 question (no sampling)",
                     prefix_rows, args.tolerance)
-    report("3-A(나)  생성 텍스트를 포함한 전체 열", whole_rows, args.tolerance)
-    report("3-A(다)  같은 배치로 두 번 인코딩 (재현성)", repeat_rows, args.tolerance)
-    report("3-A(라)  배치 4개 vs 한 장씩 (프레임별 시드가 배치와 무관한가)",
+    report("3-A(b)  whole sequence, generated text included", whole_rows, args.tolerance)
+    report("3-A(c)  same batch encoded twice (reproducibility)", repeat_rows, args.tolerance)
+    report("3-A(d)  batch of 4 vs one at a time (is the per-frame seed batch-independent?)",
            split_rows, args.tolerance)
-    report("Z.1 정량화  수정 전 vs 수정 후, 결정적 블록만", fix_rows, None)
-    print(f"  BOS 수정이 표현을 바꾸는 크기: 코사인 최소 "
+    report("Z.1 size  before vs after the fix, deterministic block only", fix_rows, None)
+    print(f"  how much the BOS fix changes the representation: minimum cosine "
           f"{min(i.get('cosine', 1.0) for i in fix_rows):.6f}")
 
     if args.out:
@@ -177,7 +177,7 @@ def main() -> int:
                                         "whole_vs_stored": whole_rows,
                                         "repeat": repeat_rows, "split": split_rows,
                                         "fixed_vs_legacy": fix_rows}, indent=2) + "\n")
-        print(f"\n[3-A] {args.out} 저장")
+        print(f"\n[3-A] saved {args.out}")
     return 0 if passed else 1
 
 

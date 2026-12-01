@@ -38,4 +38,4 @@ export HF_HOME=/data/topovlm/vlm_weights/hf_cache
 export HF_HUB_CACHE=$HF_HOME/hub
 export HF_TOKEN=$(cat /data/topovlm/vlm_weights/hf_token)
 
-python -m analysis.figure_encode --condition "${CONDITION:?CONDITION 필요}"
+python -m analysis.figure_encode --condition "${CONDITION:?CONDITION required}"

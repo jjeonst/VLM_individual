@@ -48,7 +48,7 @@ nvidia-smi --query-gpu=name --format=csv,noheader
 # a dead encoding shard leaves trajectories silently absent and training would proceed on a
 # fraction of the data, producing a number that looks like a result.
 EXPECTED="${EXPECTED:-7824}"
-ROOT="/data/topovlm/habitat/embeddings/pr2l_habitat_web_hd_${CONDITION:?CONDITION 필요}"
+ROOT="/data/topovlm/habitat/embeddings/pr2l_habitat_web_hd_${CONDITION:?CONDITION required}"
 COUNT=$(python - "$ROOT" <<'PYEOF'
 import sys
 sys.path.insert(0, "/home/jonghoon/Projects/VLM_individual")
@@ -60,25 +60,25 @@ except Exception:
     print(0)
 PYEOF
 )
-echo "[slurm] 매니페스트 궤적 ${COUNT} / ${EXPECTED} (${ROOT})"
+echo "[slurm] manifest trajectories ${COUNT} / ${EXPECTED} (${ROOT})"
 if [ "$COUNT" -ne "$EXPECTED" ]; then
-    echo "[slurm] 인코딩이 온전하지 않다. 부족한 채로 학습하면 결과가 조용히 틀린다."
+    echo "[slurm] the encoding is incomplete. Training on a partial set would be silently wrong."
     exit 1
 fi
 
-STAGE_DIR="${STAGE_DIR:?STAGE_DIR 필요}"
+STAGE_DIR="${STAGE_DIR:?STAGE_DIR required}"
 NEEDED_GB="${NEEDED_GB:-420}"
 FREE_GB=$(df -BG --output=avail "$(dirname "$STAGE_DIR")" 2>/dev/null | tail -1 | tr -dc '0-9')
 STAGED_GB=$(du -sBG "$STAGE_DIR" 2>/dev/null | tr -dc '0-9' || echo 0)
-echo "[slurm] $(hostname) 로컬 여유 ${FREE_GB} GB, 이미 스테이징 ${STAGED_GB} GB (필요 ${NEEDED_GB} GB)"
+echo "[slurm] $(hostname) local free ${FREE_GB} GB, already staged ${STAGED_GB} GB (need ${NEEDED_GB} GB)"
 if [ "${STAGED_GB:-0}" -lt 100 ] && { [ -z "$FREE_GB" ] || [ "$FREE_GB" -lt "$NEEDED_GB" ]; }; then
-    echo "[slurm] 로컬 디스크가 부족하다. 스테이징 없이 돌리면 epoch당 읽기가 열 배 이상 늘어난다."
+    echo "[slurm] not enough local disk. Without staging, reading per epoch grows more than tenfold."
     exit 1
 fi
 
-CHECKPOINT="/data/topovlm/checkpoints/pr2l_phase4/${RUN_NAME:?RUN_NAME 필요}.pt"
+CHECKPOINT="/data/topovlm/checkpoints/pr2l_phase4/${RUN_NAME:?RUN_NAME required}.pt"
 RESUME=()
-[ -f "$CHECKPOINT" ] && { RESUME=(--resume "$CHECKPOINT"); echo "[slurm] 이어받기: $CHECKPOINT"; }
+[ -f "$CHECKPOINT" ] && { RESUME=(--resume "$CHECKPOINT"); echo "[slurm] resuming: $CHECKPOINT"; }
 
 CLIPARG=()
 [ -n "${CLIP:-}" ] && CLIPARG=(--grad-clip "$CLIP")

@@ -63,7 +63,7 @@ ROOMS = {
     "outdoor": ["patio", "balcony", "terrace", "garden", "courtyard"],
     "stairway": ["stairway", "staircase", "stairwell", "stairs"],
 }
-UNLABELLED = "라벨없음"
+UNLABELLED = "unlabelled"
 
 # "A hallway or stairwell. It's not a bedroom." Rare -- two answers in 1,545 -- but a negated
 # mention is the opposite of a label, and counting it as one would put a point in the wrong box.
@@ -240,7 +240,7 @@ def draw(conditions: list[str], colour: str, out: Path) -> dict:
             report[f"{condition}/{target}"] = {
                 "frames": int(len(points)), "silhouette": score,
                 "target_room_separation": focus,
-                f"목표방비율_{NEAR_METRES}m이내": hit,
+                f"target_room_share_within_{NEAR_METRES}m": hit,
                 "rooms": {k: v for k, v in counts.most_common() if v >= 10}}
 
             axis.set_title(f"find {target} — {condition} reps\n"
@@ -270,14 +270,14 @@ def main() -> int:
     for colour in wanted:
         out = OUT_ROOT / f"figure_{args.upper}_{colour}.png"
         report[colour] = draw(conditions, colour, out)
-        print(f"[fig-plot] {out} 저장", flush=True)
+        print(f"[fig-plot] saved {out}", flush=True)
 
     first = report[wanted[0]]
-    print(f"\n{'패널':22s} {'프레임':>7s} {'전체방':>8s} {'목표방대나머지':>14s} {'가까움':>8s}")
+    print(f"\n{'panel':22s} {'frames':>7s} {'all rooms':>8s} {'target vs rest':>14s} {'near':>8s}")
     for key, values in first.items():
         print(f"{key:22s} {values['frames']:7d} {values['silhouette']:+8.3f} "
               f"{values['target_room_separation']:+14.3f} "
-              f"{100 * values[f'목표방비율_{NEAR_METRES}m이내']:7.0f}%")
+              f"{100 * values[f'target_room_share_within_{NEAR_METRES}m']:7.0f}%")
     (OUT_ROOT / f"report_{args.upper}.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=1, default=float))
     return 0

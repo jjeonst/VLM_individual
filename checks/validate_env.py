@@ -133,11 +133,11 @@ def build_env(scenes: list[str], split: str, wanted: set[str]):
     dataset = make_dataset(config.habitat.dataset.type, config=config.habitat.dataset)
     before = len(dataset.episodes)
     dataset.episodes = [e for e in dataset.episodes if pose_key_of(e) in wanted]
-    print(f"[1-A] habitat-lab 데이터셋 {before} -> {len(dataset.episodes)} 에피소드로 제한",
+    print(f"[1-A] habitat-lab dataset limited from {before} to {len(dataset.episodes)} episodes",
           flush=True)
     if len(dataset.episodes) != len(wanted):
         missing = wanted - {pose_key_of(e) for e in dataset.episodes}
-        raise SystemExit(f"[1-A] {len(missing)}개를 habitat-lab 쪽에서 찾지 못했다: "
+        raise SystemExit(f"[1-A] {len(missing)} episodes not found on the habitat-lab side: "
                          f"{sorted(missing)[:3]}")
     return habitat.Env(config=config, dataset=dataset)
 
@@ -230,15 +230,15 @@ def main() -> int:
     if args.shard is not None:
         chosen = sorted({e["scene_id"] for e in wanted})[args.shard::args.shards]
         wanted = [e for e in wanted if e["scene_id"] in set(chosen)]
-        print(f"[1-A] 샤드 {args.shard}/{args.shards}: 장면 {len(chosen)}개, "
-              f"에피소드 {len(wanted)}개", flush=True)
+        print(f"[1-A] shard {args.shard}/{args.shards}: {len(chosen)} scenes, "
+              f"{len(wanted)} episodes", flush=True)
     by_pose = {pose_key(e["scene_id"], e["start_position"], e["start_rotation"]):
                e["episode_id"] for e in wanted}
     if len(by_pose) != len(wanted):
-        raise SystemExit(f"[1-A] 출발 자세가 겹치는 에피소드가 있다 "
-                         f"({len(wanted)} -> {len(by_pose)}). 이름으로 쓸 수 없다")
+        raise SystemExit(f"[1-A] some episodes share a starting pose "
+                         f"({len(wanted)} -> {len(by_pose)}), so the pose cannot serve as a key")
     scenes = sorted({Path(e["scene_id"]).stem.split(".")[0] for e in wanted})
-    print(f"[1-A] 우리 결과에서 {len(by_pose)} 에피소드 / 장면 {len(scenes)}개를 고름", flush=True)
+    print(f"[1-A] picked {len(by_pose)} episodes / {len(scenes)} scenes from our results", flush=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     checkpoint = torch.load(CHECKPOINT_ROOT / f"{args.run_name}.pt", map_location="cpu")
@@ -262,7 +262,7 @@ def main() -> int:
         rows.append(row)
         if len(rows) % 10 == 0:
             done = sum(r["success"] for r in rows)
-            print(f"[1-A] {len(rows)}/{len(by_pose)} | 성공 {done} "
+            print(f"[1-A] {len(rows)}/{len(by_pose)} | successes {done} "
                   f"({100 * done / len(rows):.1f}%) | {time.time() - started:.0f}s", flush=True)
     env.close()
 
@@ -274,18 +274,18 @@ def main() -> int:
 def report(rows: list[dict], compare: Path) -> None:
     """Ours against habitat-lab's, overall and episode by episode."""
     theirs = {r["episode_id"]: r for r in rows}
-    print(f"\n=== habitat-lab 환경 {len(rows)} 에피소드 ===")
-    print(f"  성공률 {100 * np.mean([r['success'] for r in rows]):.1f}%  "
+    print(f"\n=== habitat-lab environment, {len(rows)} episodes ===")
+    print(f"  success {100 * np.mean([r['success'] for r in rows]):.1f}%  "
           f"SPL {np.mean([r['spl'] for r in rows]):.3f}")
 
     if not compare.exists():
-        print(f"\n[1-A] 비교 대상 {compare} 이 없어 대조를 건너뛴다")
+        print(f"\n[1-A] {compare} does not exist; skipping the comparison")
         return
 
     mine = {r["episode_id"]: r for r in json.loads(compare.read_text())
             if r["episode_id"] in theirs}
     if not mine:
-        print(f"\n[1-A] {compare.name} 과 에피소드 이름이 맞지 않아 대조할 수 없다")
+        print(f"\n[1-A] episode names do not match {compare.name}; cannot compare")
         return
 
     shared = sorted(mine)
@@ -293,16 +293,16 @@ def report(rows: list[dict], compare: Path) -> None:
     them_rate = 100 * np.mean([theirs[k]["success"] for k in shared])
     disagree = [k for k in shared if mine[k]["success"] != theirs[k]["success"]]
 
-    print(f"\n=== 같은 {len(shared)} 에피소드 대조 ===")
-    print(f"  우리 루프        {ours_rate:5.1f}%")
+    print(f"\n=== The same {len(shared)} episodes, side by side ===")
+    print(f"  our loop         {ours_rate:5.1f}%")
     print(f"  habitat-lab     {them_rate:5.1f}%")
-    print(f"  차이            {them_rate - ours_rate:+5.1f}%p   (판정 기준 ±3%p)")
-    print(f"  성공/실패가 갈린 에피소드 {len(disagree)}개")
+    print(f"  difference       {them_rate - ours_rate:+5.1f}%p   (criterion ±3%p)")
+    print(f"  episodes where success differs: {len(disagree)}")
     for key in disagree[:8]:
-        print(f"    {key}: 우리 {mine[key]['success']} / lab {theirs[key]['success']} | "
-              f"최종거리 {mine[key].get('final_geodesic')} vs {theirs[key]['final_geodesic']} | "
-              f"스텝 {mine[key]['steps']} vs {theirs[key]['steps']}")
-    print(f"\n  판정: {'통과' if abs(them_rate - ours_rate) <= 3.0 else '실패'}")
+        print(f"    {key}: ours {mine[key]['success']} / lab {theirs[key]['success']} | "
+              f"final distance {mine[key].get('final_geodesic')} vs {theirs[key]['final_geodesic']} | "
+              f"steps {mine[key]['steps']} vs {theirs[key]['steps']}")
+    print(f"\n  verdict: {'pass' if abs(them_rate - ours_rate) <= 3.0 else 'fail'}")
 
 
 if __name__ == "__main__":

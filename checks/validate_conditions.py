@@ -34,7 +34,7 @@ IMAGE = "pr2l_habitat_web_hd_image_encoder"
 def experiment_5a(root: Path, cot: str, image: str) -> bool:
     """The two conditions must name the same trajectories, not merely the same number of them."""
     print("=" * 72)
-    print("5-A  두 조건의 학습 집합이 문자 그대로 같은가")
+    print("5-A  are the two conditions' training sets literally the same?")
     print("=" * 72)
 
     rows = {name: read_manifest(root / name) for name in (cot, image)}
@@ -42,30 +42,30 @@ def experiment_5a(root: Path, cot: str, image: str) -> bool:
     steps = {name: sum(r["steps"] for r in part) for name, part in rows.items()}
 
     for name in (cot, image):
-        print(f"  {name:40s} 궤적 {len(rows[name]):6d} | 고유 {len(ids[name]):6d} | "
-              f"스텝 {steps[name]:,}")
+        print(f"  {name:40s} trajectories {len(rows[name]):6d} | unique {len(ids[name]):6d} | "
+              f"steps {steps[name]:,}")
         if len(rows[name]) != len(ids[name]):
-            print(f"    중복이 남아 있다 ({len(rows[name]) - len(ids[name])}건)")
+            print(f"    duplicates remain ({len(rows[name]) - len(ids[name])})")
 
     only_cot = ids[cot] - ids[image]
     only_image = ids[image] - ids[cot]
-    print(f"\n  CoT에만 {len(only_cot)}건 | 이미지에만 {len(only_image)}건")
+    print(f"\n  only in CoT {len(only_cot)} | only in image {len(only_image)}")
     for name in sorted(only_cot)[:5]:
-        print(f"    CoT만:    {name}")
+        print(f"    CoT only:   {name}")
     for name in sorted(only_image)[:5]:
-        print(f"    이미지만: {name}")
+        print(f"    image only: {name}")
 
     # A trajectory present in both but at a different length means one of the two encodings ran
     # against a different replay, which would be a worse fault than a missing trajectory.
     length = {name: {r["episode_id"]: r["steps"] for r in part} for name, part in rows.items()}
     shared = ids[cot] & ids[image]
     mismatched = [e for e in shared if length[cot][e] != length[image][e]]
-    print(f"  공통 궤적 {len(shared)}건 중 길이가 다른 것 {len(mismatched)}건")
+    print(f"  of {len(shared)} shared trajectories, {len(mismatched)} differ in length")
     for name in sorted(mismatched)[:5]:
-        print(f"    {name}: CoT {length[cot][name]} vs 이미지 {length[image][name]}")
+        print(f"    {name}: CoT {length[cot][name]} vs image {length[image][name]}")
 
     passed = not only_cot and not only_image and not mismatched
-    print(f"\n  판정: {'통과' if passed else '실패'}")
+    print(f"\n  verdict: {'pass' if passed else 'fail'}")
     return passed
 
 
@@ -73,7 +73,7 @@ def experiment_5b(cot_width: int, image_width: int) -> bool:
     """Every parameter outside the input projection must be shared between the conditions."""
     print()
     print("=" * 72)
-    print("5-B  정책 파라미터가 입력 투영만 빼고 같은가")
+    print("5-B  are the policy parameters the same apart from the input projection?")
     print("=" * 72)
 
     # The policies are only counted, never run, so no weights need to be allocated.
@@ -86,7 +86,7 @@ def experiment_5b(cot_width: int, image_width: int) -> bool:
               for width, model in built.items()}
 
     for width in (cot_width, image_width):
-        print(f"  폭 {width:5d} | 파라미터 {totals[width]:,}")
+        print(f"  width {width:5d} | parameters {totals[width]:,}")
 
     names = {width: set(shape) for width, shape in shapes.items()}
     only_cot = names[cot_width] - names[image_width]
@@ -94,20 +94,20 @@ def experiment_5b(cot_width: int, image_width: int) -> bool:
     differing = [n for n in names[cot_width] & names[image_width]
                  if shapes[cot_width][n] != shapes[image_width][n]]
 
-    print(f"\n  CoT에만 있는 파라미터 {len(only_cot)}개 | 이미지에만 {len(only_image)}개")
-    print(f"  이름이 같은데 모양이 다른 것 {len(differing)}개")
+    print(f"\n  parameters only in CoT {len(only_cot)} | only in image {len(only_image)}")
+    print(f"  same name, different shape {len(differing)}")
     for name in sorted(differing):
         print(f"    {name}: {shapes[cot_width][name]} vs {shapes[image_width][name]}")
 
     expected = (image_width - cot_width) * 1024
     actual = totals[image_width] - totals[cot_width]
-    print(f"\n  기대 차이 ({image_width} - {cot_width}) x 1024 = {expected:,}")
-    print(f"  실제 차이                          = {actual:,}")
+    print(f"\n  expected difference ({image_width} - {cot_width}) x 1024 = {expected:,}")
+    print(f"  actual difference                            = {actual:,}")
 
     # One differing parameter is expected -- the projection weight. A bias difference or a second
     # differing tensor would mean the width leaked somewhere it should not have.
     passed = (not only_cot and not only_image and len(differing) == 1 and actual == expected)
-    print(f"\n  판정: {'통과' if passed else '실패'}")
+    print(f"\n  verdict: {'pass' if passed else 'fail'}")
     return passed
 
 
@@ -124,7 +124,7 @@ def main() -> int:
     b = experiment_5b(args.cot_width, args.image_width)
 
     print()
-    print(f"5-A {'통과' if a else '실패'} | 5-B {'통과' if b else '실패'}")
+    print(f"5-A {'pass' if a else 'fail'} | 5-B {'pass' if b else 'fail'}")
     return 0 if (a and b) else 1
 
 

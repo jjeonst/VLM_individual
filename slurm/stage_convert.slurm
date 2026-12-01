@@ -32,8 +32,8 @@ conda activate topovlm
 
 cd /home/jonghoon/Projects/VLM_individual
 
-STAGE_DIR="${STAGE_DIR:?STAGE_DIR 필요}"
-echo "[slurm] $(hostname) | ${CONDITION:?CONDITION 필요} → $STAGE_DIR"
+STAGE_DIR="${STAGE_DIR:?STAGE_DIR required}"
+echo "[slurm] $(hostname) | ${CONDITION:?CONDITION required} → $STAGE_DIR"
 df -BG /scratch | tail -1
 
 python - "$CONDITION" "$STAGE_DIR" <<'PYEOF'
@@ -46,7 +46,7 @@ from pr2l.train import stage_locally
 condition, target = sys.argv[1], Path(sys.argv[2])
 root = Path(f"/data/topovlm/habitat/embeddings/pr2l_habitat_web_hd_{condition}")
 records = dataset.read_manifest(root)
-print(f"[stage] {len(records):,}개 궤적", flush=True)
+print(f"[stage] {len(records):,} trajectories", flush=True)
 stage_locally(records, root, target, workers=12)
 PYEOF
 

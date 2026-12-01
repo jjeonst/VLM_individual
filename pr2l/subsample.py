@@ -161,59 +161,59 @@ def within(value: float, target: float, tolerance: float) -> bool:
 def check_full_dataset(stats: dict) -> list[str]:
     """Confirm the downloaded files are the release the paper used."""
     problems = []
-    print("\n=== 1차 검증: 내려받은 원본이 논문이 쓴 데이터인가 ===")
+    print("\n=== Check 1: is the download the data the paper used? ===")
     rows = [
-        ("총 궤적", stats["trajectories"], PAPER_TRAJECTORIES,
+        ("trajectories", stats["trajectories"], PAPER_TRAJECTORIES,
          within(stats["trajectories"], PAPER_TRAJECTORIES, 0.20)),
-        ("총 스텝", stats["steps"], PAPER_STEPS,
+        ("steps", stats["steps"], PAPER_STEPS,
          within(stats["steps"], PAPER_STEPS, 0.20)),
-        ("평균 길이", round(stats["mean_steps"], 1), PAPER_MEAN_STEPS,
+        ("mean length", round(stats["mean_steps"], 1), PAPER_MEAN_STEPS,
          within(stats["mean_steps"], PAPER_MEAN_STEPS, 0.20)),
-        ("장면 수", len(stats["scenes"]), PAPER_SCENES,
+        ("scenes", len(stats["scenes"]), PAPER_SCENES,
          len(stats["scenes"]) == PAPER_SCENES),
     ]
     for label, observed, expected, ok in rows:
-        print(f"  {'OK ' if ok else 'MISMATCH'}  {label}: {observed:,} (논문 {expected:,})"
+        print(f"  {'OK ' if ok else 'MISMATCH'}  {label}: {observed:,} (paper {expected:,})"
               if isinstance(observed, int)
-              else f"  {'OK ' if ok else 'MISMATCH'}  {label}: {observed} (논문 {expected})")
+              else f"  {'OK ' if ok else 'MISMATCH'}  {label}: {observed} (paper {expected})")
         if not ok:
             problems.append(label)
 
     missing = PAPER_OBJECTS - stats["objects"]
     extra = stats["objects"] - PAPER_OBJECTS
     ok = not missing and not extra
-    print(f"  {'OK ' if ok else 'MISMATCH'}  목표 물체: {len(stats['objects'])}종"
-          f"{'' if ok else f' (누락 {sorted(missing)}, 초과 {sorted(extra)})'}")
+    print(f"  {'OK ' if ok else 'MISMATCH'}  goal objects: {len(stats['objects'])} kinds"
+          f"{'' if ok else f' (missing {sorted(missing)}, extra {sorted(extra)})'}")
     if not ok:
-        problems.append("목표 물체")
+        problems.append("goal objects")
     return problems
 
 
 def check_subset(stats: dict, full: dict) -> list[str]:
     """Confirm the subsample matches what the paper reports and covers every combination."""
     problems = []
-    print("\n=== 2차 검증: 부표본이 논문과 같은가 ===")
+    print("\n=== Check 2: does the subsample match the paper? ===")
     rows = [
-        ("선정 궤적", stats["trajectories"], PAPER_SUBSET_TRAJECTORIES,
+        ("selected trajectories", stats["trajectories"], PAPER_SUBSET_TRAJECTORIES,
          within(stats["trajectories"], PAPER_SUBSET_TRAJECTORIES, 0.20)),
-        ("선정 스텝", stats["steps"], PAPER_SUBSET_STEPS,
+        ("selected steps", stats["steps"], PAPER_SUBSET_STEPS,
          within(stats["steps"], PAPER_SUBSET_STEPS, 0.20)),
-        ("장면 수", len(stats["scenes"]), PAPER_SCENES,
+        ("scenes", len(stats["scenes"]), PAPER_SCENES,
          len(stats["scenes"]) == PAPER_SCENES),
-        ("목표 물체", len(stats["objects"]), len(PAPER_OBJECTS),
+        ("goal objects", len(stats["objects"]), len(PAPER_OBJECTS),
          stats["objects"] == PAPER_OBJECTS),
     ]
     for label, observed, expected, ok in rows:
-        print(f"  {'OK ' if ok else 'MISMATCH'}  {label}: {observed:,} (논문 {expected:,})")
+        print(f"  {'OK ' if ok else 'MISMATCH'}  {label}: {observed:,} (paper {expected:,})")
         if not ok:
             problems.append(label)
 
     lost = full["combinations"] - stats["combinations"]
-    print(f"  {'OK ' if not lost else 'MISMATCH'}  (장면 x 물체) 조합: "
-          f"{len(stats['combinations'])}/{len(full['combinations'])} 유지, 누락 {len(lost)}")
+    print(f"  {'OK ' if not lost else 'MISMATCH'}  (scene x object) combinations: "
+          f"{len(stats['combinations'])}/{len(full['combinations'])} kept, {len(lost)} lost")
     if lost:
-        print(f"      누락 예시: {sorted(lost)[:5]}")
-        problems.append("조합 누락")
+        print(f"      lost, e.g.: {sorted(lost)[:5]}")
+        problems.append("lost combinations")
     return problems
 
 
@@ -241,23 +241,23 @@ def main() -> int:
     subset = summarise(selected)
     problems += check_subset(subset, full)
 
-    print("\n=== 선정 결과 요약 ===")
-    print(f"  궤적 {subset['trajectories']:,} / 스텝 {subset['steps']:,} "
-          f"/ 평균 {subset['mean_steps']:.1f} 스텝")
-    print(f"  길이 0인 궤적: 원본 {full['empty']}개, 선정분 {subset['empty']}개")
+    print("\n=== Selection summary ===")
+    print(f"  {subset['trajectories']:,} trajectories / {subset['steps']:,} steps "
+          f"/ mean {subset['mean_steps']:.1f} steps")
+    print(f"  zero-length trajectories: {full['empty']} in the source, {subset['empty']} selected")
     per_object = defaultdict(int)
     for record in selected:
         per_object[record["object_category"]] += 1
-    print("  목표별: " + ", ".join(f"{k} {v}" for k, v in sorted(per_object.items())))
-    print(f"  예상 RGB 용량: {subset['steps'] * 900 / 1024 / 1024:.0f} GB (프레임당 900 KB)")
+    print("  per goal: " + ", ".join(f"{k} {v}" for k, v in sorted(per_object.items())))
+    print(f"  expected RGB size: {subset['steps'] * 900 / 1024 / 1024:.0f} GB (900 KB per frame)")
 
     if problems:
-        print(f"\n[STOP] 논문과 어긋나는 항목: {problems}", file=sys.stderr)
-        print("       선정 파일을 쓰지 않고 멈춥니다.", file=sys.stderr)
+        print(f"\n[STOP] items that disagree with the paper: {problems}", file=sys.stderr)
+        print("       stopping without writing the selection file.", file=sys.stderr)
         return 1
 
     if args.dry_run:
-        print("\n[dry-run] 검증만 하고 파일은 쓰지 않았습니다.")
+        print("\n[dry-run] checks only; no file written.")
         return 0
 
     SELECTION_DIR.mkdir(parents=True, exist_ok=True)

@@ -125,12 +125,12 @@ def trajectory_drift(sim, episodes: list[dict], start_from_replay: bool) -> list
 
 def report(label: str, values: list[float]) -> None:
     if not values:
-        print(f"  {label:<34} (측정값 없음)")
+        print(f"  {label:<34} (no measurements)")
         return
     array = np.asarray(values)
-    print(f"  {label:<34} {len(array):6d}개 | 중앙 {np.median(array):.4f} m "
-          f"평균 {array.mean():.4f} m 최대 {array.max():7.3f} m | "
-          f"{MATCH_TOLERANCE_M} m 이내 {100 * (array <= MATCH_TOLERANCE_M).mean():5.1f}%")
+    print(f"  {label:<34} {len(array):6d} | median {np.median(array):.4f} m "
+          f"mean {array.mean():.4f} m max {array.max():7.3f} m | "
+          f"within {MATCH_TOLERANCE_M} m {100 * (array <= MATCH_TOLERANCE_M).mean():5.1f}%")
 
 
 def start_pose_disagreement(episodes: list[dict]) -> None:
@@ -139,9 +139,9 @@ def start_pose_disagreement(episodes: list[dict]) -> None:
         - np.asarray(e["reference_replay"][0]["agent_state"]["position"], dtype=np.float32)))
         for e in episodes]
     mismatched = [g for g in gaps if g > MATCH_TOLERANCE_M]
-    print(f"  선언된 start_position 과 재생 첫 자세의 불일치: "
+    print(f"  declared start_position disagrees with the first replayed pose: "
           f"{len(mismatched)}/{len(gaps)} ({100 * len(mismatched) / max(len(gaps), 1):.0f}%)"
-          + (f", 거리 중앙 {np.median(mismatched):.3f} m 최대 {max(mismatched):.3f} m"
+          + (f", distance median {np.median(mismatched):.3f} m max {max(mismatched):.3f} m"
              if mismatched else ""))
 
 
@@ -164,10 +164,10 @@ def goal_distance_check(sim, episodes: list[dict], raw_shard: dict) -> None:
         distances.append(geodesic_to_viewpoints(sim.pathfinder, final, viewpoints))
     array = np.asarray(distances)
     finite = array[np.isfinite(array)]
-    print(f"  사람이 실제로 멈춘 지점 → 목표 관찰 지점: {len(array)}개 | "
-          f"0.1 m 이내 {100 * (array <= 0.1).mean():5.1f}% | "
-          f"도달 불가 {int((~np.isfinite(array)).sum())}개"
-          + (f" | 유한값 중앙 {np.median(finite):.3f} m 최대 {finite.max():.3f} m"
+    print(f"  where the person actually stopped -> goal viewpoint: {len(array)} | "
+          f"within 0.1 m {100 * (array <= 0.1).mean():5.1f}% | "
+          f"unreachable {int((~np.isfinite(array)).sum())}"
+          + (f" | finite median {np.median(finite):.3f} m max {finite.max():.3f} m"
              if len(finite) else ""))
 
 
@@ -181,11 +181,11 @@ def main() -> int:
     shard = list(grouped)[args.shard_index]
     raw_shard, episodes = episodes_with_poses(shard, args.episodes)
     if not episodes:
-        print(f"[verify] {Path(shard).name}: 자세가 기록된 시연이 없다")
+        print(f"[verify] {Path(shard).name}: no demonstrations with recorded poses")
         return 1
 
     glb = scene_path(episodes[0]["scene_id"])
-    print(f"[verify] {glb.name}: 자세가 온전히 기록된 시연 {len(episodes)}개로 검사\n")
+    print(f"[verify] {glb.name}: checking {len(episodes)} demonstrations with complete poses\n")
     start_pose_disagreement(episodes)
 
     sim = make_sim(glb)
@@ -195,18 +195,18 @@ def main() -> int:
                 recompute_navmesh(sim)
             else:
                 sim.pathfinder.load_nav_mesh(str(glb).replace(".basis.glb", ".basis.navmesh"))
-            print(f"\n=== 내비메시 {'재계산' if rebuilt else '배포본 그대로'}: "
+            print(f"\n=== navmesh {'recomputed' if rebuilt else 'as shipped'}: "
                   f"{describe_navmesh(sim.pathfinder)} ===")
 
-            print(" 한 스텝만 (기록된 직전 자세에서 출발)")
+            print(" single step (starting from the recorded previous pose)")
             for action, values in sorted(single_step_errors(sim, episodes).items()):
                 report(action, values)
 
-            print(" 궤적 전체 (처음 한 번만 자세를 주고 끝까지 재생)")
-            report("start_position 에서 출발", trajectory_drift(sim, episodes, False))
-            report("재생 첫 자세에서 출발", trajectory_drift(sim, episodes, True))
+            print(" whole trajectory (pose set once at the start, then replayed to the end)")
+            report("from start_position", trajectory_drift(sim, episodes, False))
+            report("from the first replayed pose", trajectory_drift(sim, episodes, True))
 
-            print(" 목표 관찰 지점 도달 가능성 (재생과 무관하게, 알려진 정답 지점에서)")
+            print(" can the goal viewpoints be reached (independent of replay, from known goal points)")
             goal_distance_check(sim, episodes, raw_shard)
     finally:
         sim.close()

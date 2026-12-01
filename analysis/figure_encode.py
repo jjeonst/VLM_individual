@@ -62,8 +62,8 @@ def rollouts() -> list[dict]:
     rows = [json.loads(line) for line in (ROLLOUT_ROOT / "manifest.jsonl").open()]
     names = [row["name"] for row in rows]
     if len(set(names)) != len(names):
-        raise RuntimeError(f"롤아웃 매니페스트에 중복 이름이 있다: {len(names)}행 "
-                           f"고유 {len(set(names))}")
+        raise RuntimeError(f"duplicate names in the rollout manifest: {len(names)} rows, "
+                           f"{len(set(names))} unique")
     return sorted(rows, key=lambda row: row["name"])
 
 
@@ -100,11 +100,11 @@ def main() -> int:
 
     records = rollouts()
     frames_total = sum(row["steps"] for row in records)
-    print(f"[fig-encode] 조건 {args.condition} | 궤적 {len(records)} | 프레임 {frames_total:,}",
+    print(f"[fig-encode] condition {args.condition} | trajectories {len(records)} | frames {frames_total:,}",
           flush=True)
 
     vlm = load_vision_backbone() if args.condition == "image" else load_vlm()
-    print(f"[fig-encode] 모델 적재 완료 ({torch.cuda.get_device_name(0)})", flush=True)
+    print(f"[fig-encode] model loaded ({torch.cuda.get_device_name(0)})", flush=True)
 
     out = OUT_ROOT / args.condition
     out.mkdir(parents=True, exist_ok=True)
@@ -120,15 +120,15 @@ def main() -> int:
     for path in stale:
         path.unlink()
     if stale:
-        print(f"[fig-encode] 이전 산출물 {len(stale)}개 삭제 (전량 재생성한다)", flush=True)
+        print(f"[fig-encode] deleted {len(stale)} earlier outputs (everything is regenerated)", flush=True)
 
     written, done, started = [], 0, time.time()
 
     for position, record in enumerate(records, start=1):
         result = encode_one(vlm, record, args.condition, args.batch_size)
         if len(result["mean"]) != record["steps"]:
-            print(f"[fig-encode] 실패 — {record['name']}: 프레임 {record['steps']}인데 "
-                  f"표현 {len(result['mean'])}개")
+            print(f"[fig-encode] FAILED — {record['name']}: {record['steps']} frames but "
+                  f"{len(result['mean'])} representations")
             return 1
         np.savez(out / f"{record['name']}.npz", mean=result["mean"],
                  distances=result["distances"], poses=result["poses"])
@@ -141,8 +141,8 @@ def main() -> int:
         done += record["steps"]
         elapsed = time.time() - started
         print(f"[fig-encode] {position}/{len(records)} {record['name']}: "
-              f"{record['steps']}프레임, 누적 {done}/{frames_total}, "
-              f"{done / max(elapsed, 1e-9):.2f} 프레임/s", flush=True)
+              f"{record['steps']} frames, {done}/{frames_total} so far, "
+              f"{done / max(elapsed, 1e-9):.2f} frames/s", flush=True)
 
     (out / "manifest.jsonl").write_text(
         "".join(json.dumps(row, sort_keys=True) + "\n" for row in written))
@@ -150,18 +150,18 @@ def main() -> int:
     files = {path.stem for path in out.glob("*.npz")}
     names = {row["name"] for row in written}
     if files != names:
-        print(f"[fig-encode] 실패 — 매니페스트 {len(names)}개와 파일 {len(files)}개가 어긋난다")
+        print(f"[fig-encode] FAILED — {len(names)} manifest rows but {len(files)} files")
         return 1
 
     widths = {tuple(row["width"]) for row in written}
-    print(f"\n[fig-encode] 궤적 {len(written)} / 프레임 {done:,} | 표현 폭 {widths} | "
-          f"{time.time() - started:.0f}초")
+    print(f"\n[fig-encode] {len(written)} trajectories / {done:,} frames | widths {widths} | "
+          f"{time.time() - started:.0f} s")
     if args.condition != "image":
         empty = 0
         for row in written:
             answers = json.loads((out / f"{row['name']}.answers.json").read_text())
             empty += sum(1 for text in answers if not text.strip())
-        print(f"[fig-encode] 빈 답변 {empty}/{done} — 논문이 말한 '라벨 없음' 군집의 하한이다")
+        print(f"[fig-encode] empty answers {empty}/{done} — a lower bound on the paper's 'no label' cluster")
     return 0
 
 

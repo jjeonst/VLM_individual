@@ -172,15 +172,15 @@ def main() -> int:
     args = parser.parse_args()
 
     if torch.cuda.device_count() < 2:
-        print(f"GPU {torch.cuda.device_count()}장 — 두 장이 필요하다")
+        print(f"{torch.cuda.device_count()} GPUs — two are needed")
         return 1
     bases = {name: pca.load(EMBEDDINGS / f"pr2l_habitat_web_hd_{name}" / "pca.npz")
              for name in ("cot_fixed", "nocot")}
 
     records = [json.loads(line) for line in MANIFEST.open()]
     chosen = pick(records, args.trajectories, args.per_trajectory)
-    print(f"[probe] 궤적 {len(chosen)}개, 프레임 {sum(len(i) for _, i in chosen)}장, "
-          f"설정 {len(SETTINGS)}개", flush=True)
+    print(f"[probe] {len(chosen)} trajectories, {sum(len(i) for _, i in chosen)} frames, "
+          f"{len(SETTINGS)} settings", flush=True)
     started = time.time()
     vlm = load_split_vlm(args.layers_on_first)
     print(f"[load] {time.time() - started:.0f}s", flush=True)
@@ -206,15 +206,15 @@ def main() -> int:
                     moments[(group, layer)].update(
                         np.concatenate([item.tokens[:, slot] for item in features], axis=0))
         if position % 5 == 0 or position == len(chosen):
-            print(f"[probe] {position}/{len(chosen)} 궤적, {time.time() - started:.0f}s", flush=True)
+            print(f"[probe] {position}/{len(chosen)} trajectories, {time.time() - started:.0f}s", flush=True)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(rows, ensure_ascii=False, indent=1))
-    print(f"\n[probe] 저장: {args.out}")
+    print(f"\n[probe] saved {args.out}")
 
-    print("\n=== ①·③ 답의 성격 (전부 최소 32 · 최대 48 · temperature 0.4) ===")
-    print(f"  {'설정':12s} {'토큰':>5s} {'4gram반복':>9s} {'반복문장':>8s} {'쓰레기':>6s} "
-          f"{'이유어휘':>8s} {'첫문장뒤 장면명사':>14s} {'NaN':>4s}")
+    print("\n=== (1)(3) What the answers look like (all min 32 · max 48 · temperature 0.4) ===")
+    print(f"  {'setting':12s} {'tokens':>5s} {'4gram rep':>9s} {'rep sent':>8s} {'garbage':>6s} "
+          f"{'reason':>8s} {'scene nouns after 1st':>14s} {'NaN':>4s}")
     for name, *_ in SETTINGS:
         r = rows[name]
         print(f"  {name:12s} {np.mean([x['tokens'] for x in r]):5.1f} "
@@ -224,21 +224,21 @@ def main() -> int:
               f"{100 * np.mean([x['reason'] for x in r]):7.1f}% "
               f"{np.mean([x['scene_after_first'] for x in r]):13.2f} {broken_total[name]:4d}")
 
-    print("\n=== ② 기저 교차 적용 — 보존 분산 ===")
-    print(f"  {'토큰':8s} {'층':>4s} {'no-CoT 기저':>12s} {'CoT 기저':>10s}")
+    print("\n=== (2) Bases applied across conditions — variance kept ===")
+    print(f"  {'tokens':8s} {'layer':>4s} {'no-CoT basis':>12s} {'CoT basis':>10s}")
     for group in ("nocot", "cot"):
         for layer in LAYERS:
             m = moments[(group, layer)]
             own = pca.retained_fraction(bases["nocot"], m)
             other = pca.retained_fraction(bases["cot_fixed"], m)
             print(f"  {group:8s} {layer:4d} {100 * own:11.2f}% {100 * other:9.2f}%   "
-                  f"(토큰 {m.count})")
+                  f"({m.count} tokens)")
 
-    print("\n=== 같은 프레임, 여섯 설정 ===")
+    print("\n=== Same frames, six settings ===")
     total = len(rows["nocot_full"])
     for j in list(range(0, total, max(total // 5, 1)))[:5]:
         head = rows["nocot_full"][j]
-        print(f"\n[{head['goal']}] {head['episode_id'][:20]} 프레임 {head['frame']}")
+        print(f"\n[{head['goal']}] {head['episode_id'][:20]} frame {head['frame']}")
         for name, *_ in SETTINGS:
             row = rows[name][j]
             print(f"  {name:12s} ({row['tokens']:2d}) {row['text'][:230]}")

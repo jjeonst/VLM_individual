@@ -565,27 +565,27 @@ def summarise(results: list[dict]) -> None:
     """Report as the paper does, plus a breakdown by how far the goal started."""
     total = len(results)
     success = sum(r["success"] for r in results)
-    print(f"\n=== 전체 {total} 에피소드 ===")
-    print(f"  성공률 {100 * success / max(total, 1):.1f}%  "
+    print(f"\n=== All {total} episodes ===")
+    print(f"  success {100 * success / max(total, 1):.1f}%  "
           f"SPL {np.mean([r['spl'] for r in results]):.3f}  "
-          f"자발적 정지 {100 * np.mean([r['stopped'] for r in results]):.1f}%")
+          f"stopped by itself {100 * np.mean([r['stopped'] for r in results]):.1f}%")
 
-    print("\n=== 목표 물체별 ===")
+    print("\n=== By goal object ===")
     by_object = defaultdict(list)
     for row in results:
         by_object[row["object_category"]].append(row)
     for name, group in sorted(by_object.items()):
         rate = 100 * sum(r["success"] for r in group) / len(group)
-        print(f"  {name:12s} {len(group):4d} 에피소드  성공률 {rate:5.1f}%")
+        print(f"  {name:12s} {len(group):4d} episodes  success {rate:5.1f}%")
 
-    print("\n=== 출발 측지거리별 ===")
+    print("\n=== By starting geodesic distance ===")
     for low, high in DISTANCE_BINS:
         group = [r for r in results if low <= r["start_geodesic"] < high]
         if not group:
             continue
         rate = 100 * sum(r["success"] for r in group) / len(group)
         label = f"{low}-{high} m" if np.isfinite(high) else f"{low}+ m"
-        print(f"  {label:10s} {len(group):4d} 에피소드  성공률 {rate:5.1f}%")
+        print(f"  {label:10s} {len(group):4d} episodes  success {rate:5.1f}%")
 
 
 def main() -> int:
@@ -663,12 +663,12 @@ def main() -> int:
             report = check_success_against_habitat(group, sim)
         finally:
             sim.close()
-        print(f"\n=== 성공 판정을 habitat-lab과 대조 ({report['positions']} 위치) ===")
-        print(f"  최대 거리 오차   {report['max_distance_error']:.3e} m")
-        print(f"  성공 판정 불일치 {report['success_disagreements']}")
+        print(f"\n=== Success check against habitat-lab ({report['positions']} positions) ===")
+        print(f"  largest distance error  {report['max_distance_error']:.3e} m")
+        print(f"  success disagreements   {report['success_disagreements']}")
         ok = report["max_distance_error"] < 1e-4 and report["success_disagreements"] == 0
-        print("  → " + ("habitat-lab의 판정과 동일" if ok
-                        else "불일치 — 판정 기준을 재검토할 것"))
+        print("  -> " + ("same as habitat-lab" if ok
+                        else "disagrees — recheck the success criterion"))
         return 0 if ok else 1
 
     embedding_root = HABITAT_ROOT / "embeddings" / f"pr2l_habitat_web_hd_{args.condition}"
@@ -715,12 +715,12 @@ def main() -> int:
     language_pool = None
     if args.ablate_language:
         if condition in ("random", "zero", "image_encoder"):
-            raise SystemExit("[eval] --ablate-language는 PR2L 조건에만 쓴다")
+            raise SystemExit("[eval] --ablate-language applies only to the PR2L conditions")
         stored = np.load(embedding_root / "language_pool.npz")
         language_pool = {name: (stored[f"{name}_tokens"], stored[f"{name}_offsets"])
                          for name in OBJECTS}
         sizes = {name: len(offsets) - 1 for name, (_, offsets) in language_pool.items()}
-        print(f"[eval] 언어 절제 ({args.ablate_language}): 기증 프레임 {sizes}", flush=True)
+        print(f"[eval] language ablation ({args.ablate_language}): donor frames {sizes}", flush=True)
 
     scenes = None
     if args.split == "train":
@@ -729,34 +729,34 @@ def main() -> int:
         # episode shards are named by the bare hash, "b3WpMbPFB6q.json.gz". Drop the prefix.
         scenes = {row["scene_key"].split("-", 1)[-1]
                   for row in dataset.read_manifest(embedding_root)}
-        print(f"[eval] 학습에 쓴 장면 {len(scenes)}개로 제한", flush=True)
+        print(f"[eval] limited to the {len(scenes)} training scenes", flush=True)
     pool = limit_scenes(load_episodes(args.split, scenes), args.max_scenes)
     if args.episode_ids is not None:
         wanted = set(json.loads(args.episode_ids.read_text()))
         episodes = [episode for episode in pool if episode["episode_id"] in wanted]
         missing = wanted - {episode["episode_id"] for episode in episodes}
         if missing:
-            raise SystemExit(f"[eval] 목록의 {len(missing)}개를 이 split에서 찾을 수 없다: "
+            raise SystemExit(f"[eval] {len(missing)} listed episodes are not in this split: "
                              f"{sorted(missing)[:3]}")
-        print(f"[eval] 지정된 목록 {len(episodes)} 에피소드", flush=True)
+        print(f"[eval] {len(episodes)} episodes from the given list", flush=True)
     else:
         episodes = stratified_subset(pool, args.episodes)
     by_scene = defaultdict(list)
     for episode in episodes:
         by_scene[episode["scene_id"]].append(episode)
-    print(f"[eval] {len(episodes)} 에피소드 / {len(by_scene)} 장면", flush=True)
+    print(f"[eval] {len(episodes)} episodes / {len(by_scene)} scenes", flush=True)
 
     if args.shard is not None:
         chosen = sorted(by_scene)[args.shard::args.shards]
         by_scene = {scene: by_scene[scene] for scene in chosen}
         kept = sum(len(group) for group in by_scene.values())
-        print(f"[eval] 샤드 {args.shard}/{args.shards}: 장면 {len(by_scene)}개, "
-              f"에피소드 {kept}개", flush=True)
+        print(f"[eval] shard {args.shard}/{args.shards}: {len(by_scene)} scenes, "
+              f"{kept} episodes", flush=True)
 
     args.scratch.mkdir(parents=True, exist_ok=True)
     if args.save_states is not None:
         if policy is None or policy.memory is None:
-            raise SystemExit("[eval] --save-states는 LSTM이 있는 정책에만 쓴다")
+            raise SystemExit("[eval] --save-states needs a policy with an LSTM")
         args.save_states.mkdir(parents=True, exist_ok=True)
 
     results, started = [], time.time()
@@ -768,8 +768,8 @@ def main() -> int:
                                  language_pool=language_pool, ablate=args.ablate_language,
                                  save_states=args.save_states))
         done = sum(r["success"] for r in results)
-        print(f"[eval] 장면 {index}/{len(by_scene)} | 누적 {len(results)} 에피소드, "
-              f"성공 {done} ({100 * done / len(results):.1f}%), "
+        print(f"[eval] scene {index}/{len(by_scene)} | {len(results)} episodes so far, "
+              f"{done} successes ({100 * done / len(results):.1f}%), "
               f"{time.time() - started:.0f}s", flush=True)
 
     summarise(results)
@@ -778,7 +778,7 @@ def main() -> int:
                else f"{stem}_eval_shard{args.shard:02d}.json")
     out = args.out or CHECKPOINT_ROOT / default
     out.write_text(json.dumps(results, indent=2, ensure_ascii=False) + "\n")
-    print(f"\n[eval] {out} 저장")
+    print(f"\n[eval] saved {out}")
     return 0
 
 

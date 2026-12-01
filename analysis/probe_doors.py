@@ -371,7 +371,7 @@ def render_pairs(args) -> int:
             sim.close()
         (out / f"{key}.done").write_text(str(len(kept)))
         total += len(kept)
-        print(f"[render] 장면 {number}/{len(scenes)} {key}: 출입구 {len(kept)}개, 누적 {total}, "
+        print(f"[render] scene {number}/{len(scenes)} {key}: {len(kept)} doorways, {total} so far, "
               f"{time.time() - started:.0f}s", flush=True)
     return 0
 
@@ -406,8 +406,8 @@ def encode(args) -> int:
                  last=np.stack([s[0] for s in summaries]).astype(np.float16),
                  mean=np.stack([s[1] for s in summaries]).astype(np.float16))
         if number % 20 == 0 or number == len(pairs):
-            print(f"[encode] {number}/{len(pairs)}  {time.time() - started:.0f}s  예: 열림 "
-                  f"{answers[0]!r} / 어두운 판자 {answers[1]!r} / 문 {answers[2]!r}", flush=True)
+            print(f"[encode] {number}/{len(pairs)}  {time.time() - started:.0f}s  e.g. open "
+                  f"{answers[0]!r} / dark board {answers[1]!r} / door {answers[2]!r}", flush=True)
     return 0
 
 
@@ -430,19 +430,19 @@ def probe(args) -> int:
     said = np.array([[said_blocked(str(a)) for a in i["answers"]] for i in items])
     report["answer"] = {"open_correct": float(np.mean(~said[:, 0])),
                         "answers_open": dict(Counter(str(i["answers"][0]).strip().lower() for i in items).most_common(8))}
-    print(f"[probe] 출입구 {len(items)}쌍 | 답변: 열림에 열림 {100 * report['answer']['open_correct']:.1f}%")
-    print(f"        열림 답 상위 {report['answer']['answers_open']}")
+    print(f"[probe] {len(items)} doorway pairs | answers: 'open' for open {100 * report['answer']['open_correct']:.1f}%")
+    print(f"        top answers when open {report['answer']['answers_open']}")
     for number, look in enumerate(LOOKS, start=1):
         report["answer"][look] = {"blocked_correct": float(np.mean(said[:, number])),
                                   "balanced": float((np.mean(~said[:, 0]) + np.mean(said[:, number])) / 2),
                                   "answers": dict(Counter(str(i["answers"][number]).strip().lower() for i in items).most_common(8))}
-        print(f"        {look}: 막힘에 막힘 {100 * report['answer'][look]['blocked_correct']:.1f}%, "
-              f"답 상위 {report['answer'][look]['answers']}")
+        print(f"        {look}: 'blocked' for blocked {100 * report['answer'][look]['blocked_correct']:.1f}%, "
+              f"top answers {report['answer'][look]['answers']}")
 
     # Whether the policy's hidden state carries it, on each look and across them.
     basis = pca.load(HABITAT_ROOT / "embeddings" / f"pr2l_habitat_web_hd_{CONDITION}" / "pca.npz")
     split = {r: [k for k, s in enumerate(scenes) if role[s] == r] for r in ("train", "val", "test")}
-    print("[probe] 장면 분할 쌍 수: " + ", ".join(f"{r} {len(v)}" for r, v in split.items()))
+    print("[probe] pairs per scene split: " + ", ".join(f"{r} {len(v)}" for r, v in split.items()))
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     report["latent"] = {}
     for summary in ("last", "mean"):
@@ -483,16 +483,16 @@ def probe(args) -> int:
                     score, sigma = balanced_accuracy(pred, true, 2), float(np.nanstd(boots))
                     key = f"{summary}/{'pca' if reduced else 'raw'}/{trained}->{tested}"
                     report["latent"][key] = {"bacc": score, "sigma": sigma, "lambda": lam, "test_pairs": pairs}
-                    print(f"[probe] 잠재 {key:22s} bAcc {score:.3f} ± {sigma:.3f}  "
-                          + (f"(우연 0.5 대비 {(score - 0.5) / sigma:+.1f}σ, λ {lam})" if sigma > 0
-                             else f"(재표본 분산 0, λ {lam})"))
+                    print(f"[probe] latent {key:22s} bAcc {score:.3f} ± {sigma:.3f}  "
+                          + (f"({(score - 0.5) / sigma:+.1f}σ over chance 0.5, λ {lam})" if sigma > 0
+                             else f"(zero bootstrap variance, λ {lam})"))
     transfer = [v for k, v in report["latent"].items()
                 if "/pca/" in k and k.split("/")[-1] in ("dark->door", "door->dark")]
     report["passed"] = all(v["sigma"] > 0 and (v["bacc"] - 0.5) / v["sigma"] >= PASS_SIGMA for v in transfer)
-    print(f"[probe] 판정 (PCA 교차 {len(transfer)}칸 모두 우연 + {PASS_SIGMA:g}σ 이상): "
-          f"{'통과' if report['passed'] else '미달'}")
+    print(f"[probe] verdict (all {len(transfer)} PCA-transfer cells at least chance + {PASS_SIGMA:g}σ): "
+          f"{'pass' if report['passed'] else 'fail'}")
     (OUT / "doors_report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
-    print(f"[probe] {OUT / 'doors_report.json'} 저장")
+    print(f"[probe] saved {OUT / 'doors_report.json'}")
     return 0
 
 

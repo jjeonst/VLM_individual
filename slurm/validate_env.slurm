@@ -51,5 +51,5 @@ nvidia-smi --query-gpu=name --format=csv,noheader
 
 python -m checks.validate_env \
     --run-name stageB_image \
-    --shard "${SHARD:?SHARD 필요}" --shards "${SHARDS:?SHARDS 필요}" \
+    --shard "${SHARD:?SHARD required}" --shards "${SHARDS:?SHARDS required}" \
     --out "/data/topovlm/checkpoints/pr2l_phase4/validate_1a_shard0${SHARD}.json"

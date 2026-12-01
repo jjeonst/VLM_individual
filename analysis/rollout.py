@@ -189,10 +189,10 @@ def main() -> int:
 
     episodes = load_episodes(args.split, objects=FIGURE_OBJECTS)
     usable = scenes_with_all_objects(episodes)
-    print(f"[rollout] {args.split} 에피소드 {len(episodes):,} | "
-          f"세 물체를 모두 가진 장면 {len(usable)}개", flush=True)
+    print(f"[rollout] {args.split}: {len(episodes):,} episodes | "
+          f"{len(usable)} scenes have all three objects", flush=True)
     if not usable:
-        print("[rollout] 조건을 만족하는 장면이 없다")
+        print("[rollout] no scene meets the conditions")
         return 1
 
     rng = np.random.default_rng(args.seed)
@@ -214,7 +214,7 @@ def main() -> int:
     for name in FIGURE_OBJECTS:
         group = wanted[name]
         if not group:
-            print(f"[rollout] {name}: 고른 장면에 에피소드가 없다")
+            print(f"[rollout] {name}: no episodes in the chosen scenes")
             return 1
         take = rng.choice(len(group), size=min(attempts, len(group)), replace=False)
         for index in sorted(take):
@@ -225,7 +225,7 @@ def main() -> int:
     for path in stale:
         path.unlink()
     if stale:
-        print(f"[rollout] 이전 산출물 {len(stale)}개 삭제 (전량 재생성한다)", flush=True)
+        print(f"[rollout] deleted {len(stale)} earlier outputs (everything is regenerated)", flush=True)
 
     args.scratch.mkdir(parents=True, exist_ok=True)
     written, rejected, started = [], [], time.time()
@@ -249,7 +249,7 @@ def main() -> int:
                     continue
                 result = run_episode(sim, episode)
                 if result is None:
-                    print(f"[rollout] {episode['episode_id']}: 경로 없음, 건너뜀", flush=True)
+                    print(f"[rollout] {episode['episode_id']}: no path, skipped", flush=True)
                     continue
 
                 # Neither the episode id nor the scene is enough to name a trajectory. Ids
@@ -261,8 +261,8 @@ def main() -> int:
                 name = f"{category}_{Path(scene).parent.name}_{episode_fingerprint(episode)}"
                 if result["efficiency"] < MIN_EFFICIENCY:
                     rejected.append((name, result["efficiency"]))
-                    print(f"[rollout] {name}: 효율 {result['efficiency']:.2f} — 버림 "
-                          f"({result['start_geodesic']:.1f}m 거리에 {result['walked']:.1f}m 이동)",
+                    print(f"[rollout] {name}: efficiency {result['efficiency']:.2f} — dropped "
+                          f"(walked {result['walked']:.1f}m for {result['start_geodesic']:.1f}m)",
                           flush=True)
                     continue
 
@@ -282,11 +282,11 @@ def main() -> int:
                     "reached": result["reached"],
                     "rgb_path": str((OUT_ROOT / f"{name}.npz").relative_to(HABITAT_ROOT)),
                 })
-                print(f"[rollout] {name}: {written[-1]['steps']}스텝, "
+                print(f"[rollout] {name}: {written[-1]['steps']} steps, "
                       f"{written[-1]['start_geodesic']:.1f}m → "
                       f"{written[-1]['final_geodesic']:.2f}m, "
-                      f"효율 {written[-1]['efficiency']:.2f}, "
-                      f"도달 {result['reached']}", flush=True)
+                      f"efficiency {written[-1]['efficiency']:.2f}, "
+                      f"reached {result['reached']}", flush=True)
         finally:
             sim.close()
 
@@ -295,13 +295,13 @@ def main() -> int:
 
     steps = [row["steps"] for row in written]
     reached = sum(row["reached"] for row in written)
-    print(f"\n[rollout] 궤적 {len(written)} / 프레임 {sum(steps):,} | "
-          f"평균 {np.mean(steps):.0f}스텝 | 목표 도달 {reached}/{len(written)} | "
-          f"효율 중앙 {np.median([r['efficiency'] for r in written]):.2f} | "
-          f"버린 궤적 {len(rejected)} | {time.time() - started:.0f}초")
+    print(f"\n[rollout] {len(written)} trajectories / {sum(steps):,} frames | "
+          f"mean {np.mean(steps):.0f} steps | reached goal {reached}/{len(written)} | "
+          f"median efficiency {np.median([r['efficiency'] for r in written]):.2f} | "
+          f"{len(rejected)} dropped | {time.time() - started:.0f} s")
     for category in FIGURE_OBJECTS:
-        print(f"[rollout]   {category:8s} {kept[category]}궤적")
-    print(f"[rollout] {OUT_ROOT / 'manifest.jsonl'} 저장")
+        print(f"[rollout]   {category:8s} {kept[category]} trajectories")
+    print(f"[rollout] saved {OUT_ROOT / 'manifest.jsonl'}")
 
     # The check that was missing last time. A manifest listing more trajectories than there are
     # files on disk is what a filename collision looks like from the outside, and nothing warned:
@@ -309,8 +309,8 @@ def main() -> int:
     names = [row["name"] for row in written]
     files = {path.stem for path in OUT_ROOT.glob("*.npz")}
     if len(set(names)) != len(names) or set(names) != files:
-        print(f"[rollout] 실패 — 매니페스트 {len(names)}행 / 고유 이름 {len(set(names))} / "
-              f"파일 {len(files)}개가 어긋난다. 이름 충돌을 의심할 것.")
+        print(f"[rollout] FAILED — {len(names)} manifest rows / {len(set(names))} unique names / "
+              f"{len(files)} files disagree. Suspect a name collision.")
         return 1
 
     # The follower is near-optimal, so anything much below full arrival means the goal choice or
@@ -319,15 +319,15 @@ def main() -> int:
     # stop within one step of the goal has done its job at 0.2 m, and testing it at 0.1 m failed
     # eleven perfectly good trajectories on the first run.
     arrived = sum(row["final_geodesic"] <= FOLLOWER_RADIUS for row in written)
-    print(f"[rollout] 추종기 도착 {arrived}/{len(written)} (반경 {FOLLOWER_RADIUS}m) | "
-          f"그 중 {reached}개는 성공 판정 거리 {SUCCESS_DISTANCE}m 이내")
+    print(f"[rollout] follower arrived {arrived}/{len(written)} (radius {FOLLOWER_RADIUS}m) | "
+          f"{reached} of them within the {SUCCESS_DISTANCE}m success distance")
     if written and arrived / len(written) < 0.8:
-        print("[rollout] 경고 — 최단경로 추종기가 목표에 못 닿는 비율이 높다. "
-              "목표 지점 선택이나 내비메시를 의심할 것.")
+        print("[rollout] WARNING — the shortest-path follower often fails to reach the goal. "
+              "Suspect the goal point choice or the navmesh.")
         return 1
     if sum(kept.values()) < 3 * args.per_object:
-        print(f"[rollout] 경고 — 목표 {3 * args.per_object}궤적 중 {sum(kept.values())}개만 남았다. "
-              "--spare 를 늘리거나 --scenes 를 늘릴 것.")
+        print(f"[rollout] WARNING — only {sum(kept.values())} of the {3 * args.per_object} wanted trajectories are left. "
+              "Raise --spare or --scenes.")
     return 0
 
 

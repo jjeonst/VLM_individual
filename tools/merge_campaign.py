@@ -59,22 +59,22 @@ def breakdown(rows: list[dict], label: str) -> None:
         if dist is not None:
             b = "0-2" if dist < 2 else "2-4" if dist < 4 else "4-6" if dist < 6 else "6+"
             by_dist[b].append(r["success"])
-    print(f"  [{label}] 물체별  " + "  ".join(
+    print(f"  [{label}] by object  " + "  ".join(
         f"{k} {100 * np.mean(v):.0f}%({len(v)})" for k, v in sorted(by_goal.items(), key=lambda kv: str(kv[0]))))
     if by_dist:
-        print(f"  [{label}] 거리별  " + "  ".join(
+        print(f"  [{label}] by distance  " + "  ".join(
             f"{b}m {100 * np.mean(by_dist[b]):.0f}%({len(by_dist[b])})"
             for b in ("0-2", "2-4", "4-6", "6+") if b in by_dist))
 
 
 def main() -> int:
-    print("=== 샤드 파일이 서로 다른 실행의 것인가 ===")
+    print("=== Do the shard files come from different runs? ===")
     for s in range(4):
         a = ROOT / f"stageB_nocotC3_eval_shard{s:02d}.json"
         b = ROOT / f"stageB_cotFixC3_eval_shard{s:02d}.json"
         ha, hb = hashlib.md5(a.read_bytes()).hexdigest(), hashlib.md5(b.read_bytes()).hexdigest()
-        verdict = "동일 파일 — 중단" if ha == hb else "다름"
-        print(f"  샤드 {s}: nocot {a.stat().st_size:6d}B  CoT {b.stat().st_size:6d}B  {verdict}")
+        verdict = "identical files — stopping" if ha == hb else "different"
+        print(f"  shard {s}: nocot {a.stat().st_size:6d}B  CoT {b.stat().st_size:6d}B  {verdict}")
         if ha == hb:
             return 1
 
@@ -84,28 +84,28 @@ def main() -> int:
     z2 = json.loads((ROOT / "stageB_image_matchprec_eval.json").read_text())
     (ROOT / "stageB_nocotC3_eval_val.json").write_text(json.dumps(nocot))
 
-    print("\n키:", sorted(nocot[0].keys()))
-    print("\n=== 샤드별 ===")
+    print("\nkeys:", sorted(nocot[0].keys()))
+    print("\n=== By shard ===")
     for label, parts in (("nocot", nocot_shards), ("CoT", cot_shards)):
-        print(f"  {label:6s} " + "  ".join(f"{len(p)}개 {rate(p):4.1f}%" for p in parts))
+        print(f"  {label:6s} " + "  ".join(f"{len(p)} {rate(p):4.1f}%" for p in parts))
 
-    print("\n=== 전체 ===")
-    for label, rows in (("nocot + 레시피", nocot), ("CoT + 레시피", cot),
-                        ("Z.2 대조 (이미지, 반올림)", z2)):
+    print("\n=== Overall ===")
+    for label, rows in (("nocot + recipe", nocot), ("CoT + recipe", cot),
+                        ("Z.2 control (image, rounding)", z2)):
         spl = np.mean([r.get("spl", 0) for r in rows])
         stop = 100 * np.mean([first(r, ("stopped", "called_stop")) or 0 for r in rows])
-        print(f"  {label:26s} {len(rows)} 에피소드  {rate(rows):5.1f}%  (±{se(rate(rows), len(rows)):.1f}p)"
-              f"  SPL {spl:.3f}  정지 {stop:.1f}%")
+        print(f"  {label:26s} {len(rows)} episodes  {rate(rows):5.1f}%  (±{se(rate(rows), len(rows)):.1f}p)"
+              f"  SPL {spl:.3f}  stopped {stop:.1f}%")
 
     pn, pc, pz = rate(nocot), rate(cot), rate(z2)
-    print("\n=== 비교 ===")
-    gap(pn, 500, 27.8, 2000, "nocot+레시피 − 논문 27.8")
-    gap(pc, 500, 41.9, 2000, "CoT+레시피 − 논문 41.9")
-    gap(pc, 500, pn, 500, "CoT − nocot (둘 다 레시피)")
-    print(f"  {'논문 CoT − nocot':34s} {41.9 - 27.8:+6.1f}%p")
-    gap(pz, 500, 25.2, 500, "Z.2: 반올림 켬 − 기준 25.2")
+    print("\n=== Comparisons ===")
+    gap(pn, 500, 27.8, 2000, "nocot+recipe − paper 27.8")
+    gap(pc, 500, 41.9, 2000, "CoT+recipe − paper 41.9")
+    gap(pc, 500, pn, 500, "CoT − nocot (both with recipe)")
+    print(f"  {'paper CoT − nocot':34s} {41.9 - 27.8:+6.1f}%p")
+    gap(pz, 500, 25.2, 500, "Z.2: rounding on − baseline 25.2")
 
-    print("\n=== 세부 ===")
+    print("\n=== Details ===")
     breakdown(nocot, "nocot")
     breakdown(cot, "CoT")
     return 0
