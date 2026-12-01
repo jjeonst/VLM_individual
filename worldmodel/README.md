@@ -4,4 +4,4 @@ The 11/04b failure analysis found that most timeouts are the agent stuck pressin
 
 | File | What it does |
 |---|---|
-| `blocked_probe.py` | Stage 1. Predicts, before a forward step, whether it will be blocked, from five inputs: the raw VLM tokens, their visual part, the image encoder alone, the policy's frame summary and its LSTM state. Scored on unseen scenes and on the policy's own rollouts, including steps before the first contact with an obstacle. Results go to `/data/topovlm/probes/blocked/`. |
+| `blocked_probe.py` | Stage 1. Predicts, before a forward step, whether it will be blocked, from five inputs: the raw VLM tokens, their visual part, the image encoder alone, the policy's frame summary and its LSTM state. Scored on unseen scenes and on the policy's own rollouts, including steps before the first contact with an obstacle. Modes: `features` (mean-pooled inputs), `spatial` (central 2x2 tokens and the full grid), `probe` (`--train-on demos` or `rollouts`). Results go to `/data/topovlm/probes/blocked/`. |
