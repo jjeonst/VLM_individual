@@ -1,33 +1,21 @@
-.DS_Store
-._*
+# Python
 __pycache__/
-**/__pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
-.mypy_cache/
 *.egg-info/
 .venv/
-venv/
 
-data/**
-checkpoints/**
-artifacts/**
-analysis/results/**
-slurm/
+# Local tools and data (data, checkpoints and logs live on /data/topovlm)
+.claude/
 wandb/
 logs/
-runtime/
 *.log
-*.pid
-
 *.npy
 *.npz
 *.pt
 *.pth
 *.pkl
-*.tar.gz
-*.tar.gz.bak_*
 
-*.slurm
-!individual_researcher_initial/*.slurm
+# Paper PDFs kept locally for reading
+docs/papers/
