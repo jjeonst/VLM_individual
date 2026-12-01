@@ -17,6 +17,7 @@ Discussion and result reports live in the dated tabs of the design artifact (Top
 | `checks/` | **Reproduction checks.** Confirms that replay, the evaluation environment and the train/eval representations agree. Rerun these when a result looks wrong. |
 | `tools/` | **Helpers.** Join sharded evaluations, pick evaluation subsets, watch slurm jobs. |
 | `slurm/` | **Cluster job scripts.** `sbatch` scripts that run the code above on GPU nodes. The file name names the code it runs (`probe_lstm.slurm` → `analysis/probe_lstm.py`). |
+| `worldmodel/` | **World model.** Predicts what an action will do (stage 1: will this forward step be blocked?), on top of the VLM representation. The current line of work. |
 | `docs/` | **Documents.** Reproduction spec (`IMPLEMENTATION.md`), reproduction plan (`PLAN.md`), paper notes, VLM architecture, and the figures used in reports. Paper PDFs in `docs/papers/` are kept out of git. |
 
 ## Which file does what
